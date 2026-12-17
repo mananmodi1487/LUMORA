@@ -9,9 +9,12 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: android-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build-and-test:
@@ -21,6 +24,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -91,12 +96,12 @@ jobs:
             "$LLVM_NM" -D --defined-only "$SO_FILE" | grep "Java_io_github_mananmodi1487_lumora_processing_LumoraJniBridge_native"
           done
 
-      - name: Generate ephemeral CI debug keystore
+      - name: Generate temporary CI debug keystore
         shell: bash
         run: |
-          if [ ! -f debug.keystore ]; then
+          if [ ! -f "$GITHUB_WORKSPACE/debug.keystore" ]; then
             keytool -genkeypair -noprompt -v \
-              -keystore debug.keystore \
+              -keystore "$GITHUB_WORKSPACE/debug.keystore" \
               -storetype JKS \
               -storepass android \
               -alias androiddebugkey \
@@ -107,7 +112,7 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-          test -f debug.keystore
+          test -f "$GITHUB_WORKSPACE/debug.keystore"
 
       - name: Run Android JVM & Robolectric unit tests
         run: |
@@ -149,7 +154,91 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Clean up ephemeral CI debug keystore
+      - name: Prepare testing prerelease assets
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          mkdir -p dist-testing
+          cp app/build/outputs/apk/debug/app-debug.apk dist-testing/LUMORA-debug.apk
+          (cd dist-testing && sha256sum LUMORA-debug.apk > SHA256SUMS.txt)
+          cat dist-testing/SHA256SUMS.txt
+
+      - name: Publish or update testing prerelease APK
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
+          SHORT_SHA="${GITHUB_SHA::7}"
+          APK_SHA256=$(awk '{print $1}' dist-testing/SHA256SUMS.txt)
+
+          NOTES_FILE="$RUNNER_TEMP/testing-release-notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ## LUMORA Latest Testing Build
+
+          Automatic CI testing build from \`main\`.
+
+          - **Commit:** \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`)
+          - **Build Date (UTC):** ${BUILD_DATE}
+          - **Package ID:** \`io.github.mananmodi1487.lumora\`
+          - **Minimum Android:** Android 7.0 (API 24) or higher
+          - **Direct APK Asset:** \`LUMORA-debug.apk\`
+          - **SHA-256:** \`${APK_SHA256}\`
+
+          ### Important Debug Signing Notice
+          This testing APK is signed with a **temporary ephemeral CI debug keystore** generated on the runner during build time.
+          - Because ephemeral debug signing certificates can change between CI runs, Android **may require uninstalling the previous testing build** (or a stable release) before installing this newer APK.
+          - Testing builds are **not** official stable releases. Official stable releases are signed with the maintainer's permanent release key (`LUMORA-universal.apk`).
+
+          ### Verify Checksum (Optional)
+          \`\`\`bash
+          sha256sum -c SHA256SUMS.txt
+          \`\`\`
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f testing "$GITHUB_SHA"
+          git push -f origin refs/tags/testing
+
+          if gh release view testing >/dev/null 2>&1; then
+            OLD_ASSETS=$(gh release view testing --json assets --jq '.assets[].name')
+            for ASSET in $OLD_ASSETS; do
+              gh release delete-asset testing "$ASSET" --yes
+            done
+
+            gh release edit testing \
+              --title "LUMORA Latest Testing Build" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease
+
+            gh release upload testing \
+              dist-testing/LUMORA-debug.apk \
+              dist-testing/SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create testing \
+              dist-testing/LUMORA-debug.apk \
+              dist-testing/SHA256SUMS.txt \
+              --title "LUMORA Latest Testing Build" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease \
+              --target "$GITHUB_SHA"
+          fi
+
+      - name: Verify published testing APK download URL
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release view testing --json name,isPrerelease,assets --jq '{name, isPrerelease, assets: [.assets[].name]}'
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/testing/LUMORA-debug.apk"
+          curl -fSL -I "$URL" | head -n 10
+
+      - name: Clean up temporary CI debug keystore
         if: always()
         shell: bash
-        run: rm -f debug.keystore
+        run: rm -f "$GITHUB_WORKSPACE/debug.keystore"

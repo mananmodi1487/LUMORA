@@ -174,7 +174,7 @@ jobs:
           fi
 
           mkdir -p dist
-          ASSET_NAME="LUMORA-${GITHUB_REF_NAME}-universal.apk"
+          ASSET_NAME="LUMORA-universal.apk"
           cp "$APK_IN" "dist/$ASSET_NAME"
           (cd dist && sha256sum "$ASSET_NAME" > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
@@ -188,7 +188,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            dist/LUMORA-${{ github.ref_name }}-universal.apk
+            dist/LUMORA-universal.apk
             dist/SHA256SUMS.txt
           generate_release_notes: true
           body: |
@@ -197,7 +197,8 @@ jobs:
             100% free, open-source, offline-first computational photography for Android (`io.github.mananmodi1487.lumora`).
 
             ### Direct APK Download
-            - **Universal APK:** [`LUMORA-${{ github.ref_name }}-universal.apk`](https://github.com/mananmodi1487/LUMORA/releases/download/${{ github.ref_name }}/LUMORA-${{ github.ref_name }}-universal.apk)
+            - **Universal APK (Latest Stable URL):** [`LUMORA-universal.apk`](https://github.com/mananmodi1487/LUMORA/releases/latest/download/LUMORA-universal.apk)
+            - **Versioned Direct Link:** [`LUMORA-universal.apk`](https://github.com/mananmodi1487/LUMORA/releases/download/${{ github.ref_name }}/LUMORA-universal.apk)
             - **Checksums:** [`SHA256SUMS.txt`](https://github.com/mananmodi1487/LUMORA/releases/download/${{ github.ref_name }}/SHA256SUMS.txt)
 
             ### Verify Integrity (Optional)

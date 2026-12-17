@@ -120,30 +120,30 @@ The release workflow validates that all four secrets exist before starting the b
 Pushing any tag matching `v*` triggers `.github/workflows/android-release.yml`, which:
 
 1. Validates all 4 signing secrets and verifies the tag matches `versionName` in `app/build.gradle.kts`.
-2. Installs JDK 21, Android SDK (`platforms;android-37`, `build-tools;37.0.0`, `ndk;27.2.12479018`), Rust targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`), and `cargo-ndk`.
+2. Installs JDK 21, Android SDK (`platforms;android-37.0`, `build-tools;37.0.0`, `ndk;27.2.12479018`), Rust targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`), and `cargo-ndk`.
 3. Runs `cargo test` and compiles `liblumora_engine.so` into `app/src/main/jniLibs/` via `./scripts/build_rust_android.sh`.
 4. Runs Android JVM and Robolectric unit tests (`./gradlew :app:testDebugUnitTest`).
 5. Decodes the temporary keystore into `$RUNNER_TEMP/release-keystore.jks`, runs `./gradlew :app:assembleRelease`, and immediately deletes the temporary keystore in an `always()` cleanup step.
-6. Verifies `io.github.mananmodi1487.lumora` package metadata with `aapt2`, validates the APK signature with `apksigner` (rejecting any debug-signed output), copies the artifact to `LUMORA-${TAG}-universal.apk`, and generates `SHA256SUMS.txt`.
-7. Publishes a GitHub Release with release notes and both attached files.
+6. Verifies `io.github.mananmodi1487.lumora` package metadata with `aapt2`, validates the APK signature with `apksigner` (rejecting any debug-signed output), copies the artifact to `LUMORA-universal.apk`, and generates `SHA256SUMS.txt`.
+7. Publishes a GitHub Release with release notes and both attached files, making `https://github.com/mananmodi1487/LUMORA/releases/latest/download/LUMORA-universal.apk` always point to the newest stable release.
 
 ---
 
 ## 8. Downloading and Verifying the Public APK
 
-Once a release is published on [GitHub Releases](https://github.com/mananmodi1487/LUMORA/releases):
+Once a stable release is published on [GitHub Releases](https://github.com/mananmodi1487/LUMORA/releases):
 
-1. Download `LUMORA-v0.1.0-universal.apk` and `SHA256SUMS.txt` into the same folder.
+1. Download [`LUMORA-universal.apk`](https://github.com/mananmodi1487/LUMORA/releases/latest/download/LUMORA-universal.apk) and `SHA256SUMS.txt` into the same folder.
 2. Verify the cryptographic checksum before installing:
    ```bash
    sha256sum -c SHA256SUMS.txt
    ```
    Expected output:
    ```text
-   LUMORA-v0.1.0-universal.apk: OK
+   LUMORA-universal.apk: OK
    ```
 3. You can also verify the signing certificate on Linux/macOS with Android Build-Tools:
    ```bash
-   apksigner verify --print-certs LUMORA-v0.1.0-universal.apk
+   apksigner verify --print-certs LUMORA-universal.apk
    ```
 4. Transfer or open the APK on your Android device (Android 7.0 / API 24+) and allow **"Install unknown apps"** for your browser or file manager when prompted.
