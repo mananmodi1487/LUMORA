@@ -15,7 +15,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Validate release signing secrets
         env:
@@ -47,21 +47,18 @@ jobs:
           fi
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK platforms, build-tools, and NDK
-        run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.2.12479018"
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-37.0 build-tools;37.0.0 ndk;27.2.12479018"
 
       - name: Check for Rust native engine
         id: check_rust
@@ -80,7 +77,7 @@ jobs:
 
       - name: Cache cargo-ndk and Rust build artifacts
         if: steps.check_rust.outputs.has_rust == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/bin/cargo-ndk
@@ -105,6 +102,17 @@ jobs:
           export ANDROID_NDK_HOME="$NDK_DIR"
           chmod +x scripts/build_rust_android.sh
           ./scripts/build_rust_android.sh
+
+      - name: Verify exported Rust JNI symbols
+        if: steps.check_rust.outputs.has_rust == 'true'
+        run: |
+          NDK_DIR=$(ls -d "$ANDROID_SDK_ROOT/ndk/"* | sort -V | tail -n 1)
+          LLVM_NM=$(find "$NDK_DIR/toolchains/llvm/prebuilt" -name "llvm-nm" | head -n 1)
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            SO_FILE="app/src/main/jniLibs/$ABI/liblumora_engine.so"
+            test -f "$SO_FILE"
+            "$LLVM_NM" -D --defined-only "$SO_FILE" | grep -q "Java_io_github_mananmodi1487_lumora_processing_LumoraJniBridge_nativeGetVersion"
+          done
 
       - name: Run Android unit tests before release
         run: |
@@ -133,7 +141,7 @@ jobs:
           export KEYSTORE_PATH
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Verify release APK signature, metadata, and checksum
+      - name: Verify release APK signature, native ABIs, metadata, and checksum
         run: |
           APK_IN="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK_IN" ]; then
@@ -143,8 +151,20 @@ jobs:
 
           BUILD_TOOLS_DIR=$(ls -d "$ANDROID_SDK_ROOT/build-tools/"* | sort -V | tail -n 1)
           BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_IN")
-          echo "$BADGING" | head -n 5
+          echo "$BADGING" | head -n 8
           echo "$BADGING" | grep -q "package: name='io.github.mananmodi1487.lumora'"
+          if echo "$BADGING" | grep -q "uses-permission: name='android.permission.INTERNET'"; then
+            echo "::error::Unexpected INTERNET permission found in release APK!"
+            exit 1
+          fi
+
+          if [ "${{ steps.check_rust.outputs.has_rust }}" = "true" ]; then
+            APK_LIBS=$(unzip -l "$APK_IN")
+            for ABI in arm64-v8a armeabi-v7a x86_64; do
+              echo "$APK_LIBS" | grep -q "lib/$ABI/liblumora_engine.so"
+              echo "Verified lib/$ABI/liblumora_engine.so in release APK"
+            done
+          fi
 
           VERIFY_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_IN")
           echo "$VERIFY_OUT"
@@ -165,7 +185,7 @@ jobs:
           rm -f "$RUNNER_TEMP/release-keystore.jks"
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/LUMORA-${{ github.ref_name }}-universal.apk

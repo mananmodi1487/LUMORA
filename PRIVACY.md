@@ -23,5 +23,11 @@ LUMORA is built on a **local-first, zero-telemetry** architecture.
 | Document Picker (`OpenDocument`) | Selecting an optional local `.onnx` super-resolution model file from your storage. | Only when tapping **Import .onnx Model**. |
 
 ## 3. On-Device Storage
-- **MediaStore (`Pictures/Lumora`, `Movies/Lumora`):** Final exported JPEG photos and MP4 videos are saved to standard Android MediaStore collections.
-- **App-Private Storage (`filesDir`):** Untouched full-resolution backup copies (when enabled in Settings), custom color profile JSON recipes, Room media metadata (`lumora_media.db`), DataStore preferences, and optional user-imported `.onnx` models (`filesDir/sr_models/`) stay locally on the device and are removed when you uninstall the app or delete items in the app.
+- **MediaStore (`Pictures/Lumora`, `Movies/Lumora`):** Final exported JPEG photos and MP4 videos are saved to standard Android MediaStore collections under your own gallery controls. Disabling app backup never deletes your saved MediaStore photos or videos.
+- **App-Private Storage (`filesDir`, `databases`, `shared_prefs`):** Untouched full-resolution backup copies (when enabled in Settings), custom color profile JSON recipes, Room media metadata (`lumora_media.db`), DataStore preferences, and optional user-imported `.onnx` models (`filesDir/sr_models/`) stay strictly local on the device and are removed when you uninstall the app or delete items in the app.
+
+## 4. Android Cloud Backup & Device-to-Device Transfer
+- **Cloud Auto Backup disabled (`android:allowBackup="false"`):** LUMORA disables Android cloud backup across all Android versions so app-private originals, settings, Room databases, custom color profiles, and imported models are never uploaded to Google Drive or other cloud backup transports.
+- **Android 11 (API 30) and lower (`backup_rules.xml`):** Explicitly excludes `root`, `file`, `database`, `sharedpref`, and `external` app-private domains from Auto Backup.
+- **Android 12 (API 31) and higher (`data_extraction_rules.xml`):** On Android 12+, `android:allowBackup="false"` alone disables cloud backup but does **not** automatically disable local Device-to-Device (D2D) transfers. LUMORA therefore defines explicit `<exclude>` rules across all app-private and device-protected domains inside both `<cloud-backup>` and `<device-transfer>`, ensuring private app data is neither uploaded to cloud backup nor copied automatically during D2D migrations. Publicly exported photos/videos in Android `MediaStore` (`Pictures/Lumora`, `Movies/Lumora`) remain governed solely by your device's system gallery settings.
+
