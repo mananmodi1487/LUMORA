@@ -91,6 +91,24 @@ jobs:
             "$LLVM_NM" -D --defined-only "$SO_FILE" | grep "Java_io_github_mananmodi1487_lumora_processing_LumoraJniBridge_native"
           done
 
+      - name: Generate ephemeral CI debug keystore
+        shell: bash
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -noprompt -v \
+              -keystore debug.keystore \
+              -storetype JKS \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          test -f debug.keystore
+
       - name: Run Android JVM & Robolectric unit tests
         run: |
           chmod +x gradlew
@@ -130,3 +148,8 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Clean up ephemeral CI debug keystore
+        if: always()
+        shell: bash
+        run: rm -f debug.keystore
