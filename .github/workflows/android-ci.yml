@@ -1,0 +1,113 @@
+name: Android CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build, Native Engine & Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platforms, build-tools, and NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.2.12479018"
+
+      - name: Check for Rust native engine
+        id: check_rust
+        run: |
+          if [ -f "lumora_engine/Cargo.toml" ]; then
+            echo "has_rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_rust=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Rust toolchain for Android
+        if: steps.check_rust.outputs.has_rust == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache cargo-ndk and Rust build artifacts
+        if: steps.check_rust.outputs.has_rust == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-ndk
+            ~/.cargo/registry
+            ~/.cargo/git
+            lumora_engine/target
+          key: ${{ runner.os }}-rust-ndk-${{ hashFiles('lumora_engine/Cargo.toml', 'lumora_engine/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-ndk-
+
+      - name: Install cargo-ndk if missing
+        if: steps.check_rust.outputs.has_rust == 'true'
+        run: |
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked
+          fi
+
+      - name: Test and compile Rust native engine (.so)
+        if: steps.check_rust.outputs.has_rust == 'true'
+        run: |
+          NDK_DIR=$(ls -d "$ANDROID_SDK_ROOT/ndk/"* | sort -V | tail -n 1)
+          export ANDROID_NDK_HOME="$NDK_DIR"
+          chmod +x scripts/build_rust_android.sh
+          ./scripts/build_rust_android.sh
+
+      - name: Run Android JVM & Robolectric unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Assemble Debug APK
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Verify Debug APK and native libraries
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: Debug APK not found at $APK_PATH"
+            exit 1
+          fi
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_SDK_ROOT/build-tools/"* | sort -V | tail -n 1)
+          "$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH" | head -n 5
+          if [ "${{ steps.check_rust.outputs.has_rust }}" = "true" ]; then
+            unzip -l "$APK_PATH" | grep "liblumora_engine.so"
+          fi
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LUMORA-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

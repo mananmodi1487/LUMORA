@@ -1,0 +1,65 @@
+package io.github.mananmodi1487.lumora.domain.model
+
+enum class DeviceRamTier(val label: String, val supports4xSuperRes: Boolean, val supportsNeuralSr: Boolean) {
+    LOW("Low RAM (< 3 GB)", supports4xSuperRes = false, supportsNeuralSr = false),
+    STANDARD("Standard RAM (3–5.5 GB)", supports4xSuperRes = false, supportsNeuralSr = true),
+    HIGH("High RAM (6+ GB)", supports4xSuperRes = true, supportsNeuralSr = true)
+}
+
+data class CameraSensorCapability(
+    val cameraId: String,
+    val lensFacing: Int,
+    val facingLabel: String,
+    val hardwareLevelLabel: String,
+    val supportsManualSensor: Boolean,
+    val isoMin: Int?,
+    val isoMax: Int?,
+    val exposureTimeMinNs: Long?,
+    val exposureTimeMaxNs: Long?,
+    val supportsManualFocus: Boolean,
+    val minimumFocusDistance: Float,
+    val supportsRawDng: Boolean,
+    val supportsFlash: Boolean,
+    val supportsAutofocus: Boolean,
+    val supportedFocalLengthsMm: List<Float>,
+    val maxPhotoWidth: Int,
+    val maxPhotoHeight: Int,
+    val supportedFpsRanges: List<Pair<Int, Int>>,
+    val supportsVideoStabilization: Boolean,
+    val supportsOis: Boolean,
+    val supportsLogicalMultiCamera: Boolean,
+    val physicalCameraIds: List<String>,
+    val physicalFocalLengthsMm: List<Float> = emptyList(),
+    val evRangeMin: Int,
+    val evRangeMax: Int,
+    val evStep: Float,
+    val minZoomRatio: Float = 1f,
+    val maxZoomRatio: Float = 4f
+) {
+    val maxMegapixelsText: String
+        get() = if (maxPhotoWidth > 0 && maxPhotoHeight > 0) {
+            val mp = (maxPhotoWidth.toLong() * maxPhotoHeight.toLong()) / 1_000_000.0
+            String.format("%.1f MP (%d×%d)", mp, maxPhotoWidth, maxPhotoHeight)
+        } else {
+            "Unknown"
+        }
+
+    val manualControlExplanation: String
+        get() = if (supportsManualSensor) {
+            "Full Camera2 MANUAL_SENSOR supported (ISO ${isoMin ?: "?"}–${isoMax ?: "?"})."
+        } else {
+            "Manual ISO & shutter disabled: device camera reports $hardwareLevelLabel level without Camera2 MANUAL_SENSOR capability."
+        }
+}
+
+data class DeviceCameraCapabilities(
+    val sensors: List<CameraSensorCapability> = emptyList(),
+    val backCamera: CameraSensorCapability? = null,
+    val frontCamera: CameraSensorCapability? = null,
+    val totalRamMb: Long = 4096L,
+    val ramTier: DeviceRamTier = DeviceRamTier.STANDARD,
+    val detectedAtMs: Long = 0L
+) {
+    fun forFacing(isFront: Boolean): CameraSensorCapability? =
+        if (isFront) frontCamera else backCamera
+}

@@ -16,4 +16,11 @@
 local.properties
 .env
 debug.keystore
+*.jks
+*.keystore
+*.apk
+*.aab
+.build-outputs/
 .android-preview/
+lumora_engine/target/
+app/src/main/jniLibs/**/*.so

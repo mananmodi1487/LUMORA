@@ -1,0 +1,12 @@
+LUMORA CAMERA
+Copyright 2026 Manan Modi & LUMORA Contributors
+
+This product includes software developed for the LUMORA CAMERA open-source
+project (https://github.com/mananmodi1487/LUMORA).
+
+Project-owned Kotlin, Jetpack Compose, Gradle configuration, and Rust source
+code (`lumora_engine`) are licensed under the Apache License, Version 2.0.
+
+Third-party libraries, bundled fonts, icons, and optional user-imported AI
+models are NOT owned by LUMORA and remain subject to their respective
+upstream licenses as documented in THIRD_PARTY_NOTICES.md.

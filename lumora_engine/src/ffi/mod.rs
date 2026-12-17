@@ -9,7 +9,7 @@ use crate::color::{
 use crate::image::{analyze_image_stats, ImageStatsResult};
 
 #[no_mangle]
-pub extern "system" fn Java_com_example_processing_LumoraJniBridge_nativeGetVersion(
+pub extern "system" fn Java_io_github_mananmodi1487_lumora_processing_LumoraJniBridge_nativeGetVersion(
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
@@ -19,7 +19,7 @@ pub extern "system" fn Java_com_example_processing_LumoraJniBridge_nativeGetVers
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_example_processing_LumoraJniBridge_nativeAnalyzeImageStats<'local>(
+pub extern "system" fn Java_io_github_mananmodi1487_lumora_processing_LumoraJniBridge_nativeAnalyzeImageStats<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     argb_pixels: JIntArray<'local>,
@@ -43,7 +43,7 @@ pub extern "system" fn Java_com_example_processing_LumoraJniBridge_nativeAnalyze
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_example_processing_LumoraJniBridge_nativeComputeAdaptiveParams<'local>(
+pub extern "system" fn Java_io_github_mananmodi1487_lumora_processing_LumoraJniBridge_nativeComputeAdaptiveParams<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     stats_scalars: JFloatArray<'local>,
@@ -74,7 +74,7 @@ pub extern "system" fn Java_com_example_processing_LumoraJniBridge_nativeCompute
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_example_processing_LumoraJniBridge_nativeProcessArgbBuffer<'local>(
+pub extern "system" fn Java_io_github_mananmodi1487_lumora_processing_LumoraJniBridge_nativeProcessArgbBuffer<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     src_pixels: JIntArray<'local>,
@@ -110,7 +110,7 @@ pub extern "system" fn Java_com_example_processing_LumoraJniBridge_nativeProcess
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_example_processing_LumoraJniBridge_nativeComputePreviewColorMatrix<'local>(
+pub extern "system" fn Java_io_github_mananmodi1487_lumora_processing_LumoraJniBridge_nativeComputePreviewColorMatrix<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     params_array: JFloatArray<'local>,

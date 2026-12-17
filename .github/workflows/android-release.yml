@@ -1,0 +1,190 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    name: Build, Sign & Publish Public APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate release signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          MISSING=0
+          for VAR in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!VAR:-}" ]; then
+              echo "::error::Missing required GitHub secret: $VAR"
+              MISSING=1
+            fi
+          done
+          if [ "$MISSING" -ne 0 ]; then
+            echo "Configure all 4 signing secrets in GitHub Settings -> Secrets and variables -> Actions. See docs/RELEASE_GUIDE.md."
+            exit 1
+          fi
+
+      - name: Verify Git tag matches app versionName
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          GRADLE_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "Tag version: $TAG_VERSION | Gradle versionName: $GRADLE_VERSION"
+          if [ "$TAG_VERSION" != "$GRADLE_VERSION" ]; then
+            echo "::error::Git tag '$GITHUB_REF_NAME' does not match app/build.gradle.kts versionName '$GRADLE_VERSION'."
+            exit 1
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platforms, build-tools, and NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.2.12479018"
+
+      - name: Check for Rust native engine
+        id: check_rust
+        run: |
+          if [ -f "lumora_engine/Cargo.toml" ]; then
+            echo "has_rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_rust=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Rust toolchain for Android
+        if: steps.check_rust.outputs.has_rust == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache cargo-ndk and Rust build artifacts
+        if: steps.check_rust.outputs.has_rust == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-ndk
+            ~/.cargo/registry
+            ~/.cargo/git
+            lumora_engine/target
+          key: ${{ runner.os }}-rust-ndk-${{ hashFiles('lumora_engine/Cargo.toml', 'lumora_engine/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-ndk-
+
+      - name: Install cargo-ndk if missing
+        if: steps.check_rust.outputs.has_rust == 'true'
+        run: |
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked
+          fi
+
+      - name: Test and compile Rust native engine (.so)
+        if: steps.check_rust.outputs.has_rust == 'true'
+        run: |
+          NDK_DIR=$(ls -d "$ANDROID_SDK_ROOT/ndk/"* | sort -V | tail -n 1)
+          export ANDROID_NDK_HOME="$NDK_DIR"
+          chmod +x scripts/build_rust_android.sh
+          ./scripts/build_rust_android.sh
+
+      - name: Run Android unit tests before release
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Decode keystore and build signed Release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/release-keystore.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+
+          if [ "$ANDROID_KEY_ALIAS" != "upload" ]; then
+            keytool -changealias \
+              -keystore "$KEYSTORE_PATH" \
+              -storepass "$STORE_PASSWORD" \
+              -alias "$ANDROID_KEY_ALIAS" \
+              -destalias "upload"
+          fi
+
+          export KEYSTORE_PATH
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify release APK signature, metadata, and checksum
+        run: |
+          APK_IN="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_IN" ]; then
+            echo "::error::Release APK was not generated at $APK_IN"
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_SDK_ROOT/build-tools/"* | sort -V | tail -n 1)
+          BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_IN")
+          echo "$BADGING" | head -n 5
+          echo "$BADGING" | grep -q "package: name='io.github.mananmodi1487.lumora'"
+
+          VERIFY_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_IN")
+          echo "$VERIFY_OUT"
+          if echo "$VERIFY_OUT" | grep -qi "CN=Android Debug"; then
+            echo "::error::Release APK is signed with a debug certificate! Aborting release."
+            exit 1
+          fi
+
+          mkdir -p dist
+          ASSET_NAME="LUMORA-${GITHUB_REF_NAME}-universal.apk"
+          cp "$APK_IN" "dist/$ASSET_NAME"
+          (cd dist && sha256sum "$ASSET_NAME" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/release-keystore.jks"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/LUMORA-${{ github.ref_name }}-universal.apk
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
+          body: |
+            ## LUMORA CAMERA ${{ github.ref_name }}
+
+            100% free, open-source, offline-first computational photography for Android (`io.github.mananmodi1487.lumora`).
+
+            ### Direct APK Download
+            - **Universal APK:** [`LUMORA-${{ github.ref_name }}-universal.apk`](https://github.com/mananmodi1487/LUMORA/releases/download/${{ github.ref_name }}/LUMORA-${{ github.ref_name }}-universal.apk)
+            - **Checksums:** [`SHA256SUMS.txt`](https://github.com/mananmodi1487/LUMORA/releases/download/${{ github.ref_name }}/SHA256SUMS.txt)
+
+            ### Verify Integrity (Optional)
+            ```bash
+            sha256sum -c SHA256SUMS.txt
+            ```
+
+            ### Minimum Requirements
+            - Android 7.0 (API 24) or higher
+            - Camera hardware for capture (no account, no ads, no network permissions)
