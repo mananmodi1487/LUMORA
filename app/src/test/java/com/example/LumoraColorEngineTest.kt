@@ -68,20 +68,38 @@ class LumoraColorEngineTest {
     }
 
     @Test
-    fun `detectMoonSceneCandidate detects compact bright disc in dark night sky`() {
-        val w = 32
-        val h = 32
+    fun `detectMoonSceneCandidate detects circular lunar disc and rejects non-circular lights or daylight`() {
+        val w = 48
+        val h = 48
         val nightSkyWithMoon = IntArray(w * h) { (0xFF shl 24) or (8 shl 16) or (10 shl 8) or 14 }
-        // Draw small bright lunar disc in center
-        for (y in 13..18) {
-            for (x in 13..18) {
-                nightSkyWithMoon[y * w + x] = (0xFF shl 24) or (240 shl 16) or (238 shl 8) or 225
+        // Draw crisp circular lunar disc (radius 5) in center
+        val cx = 24
+        val cy = 24
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val dx = x - cx
+                val dy = y - cy
+                if (dx * dx + dy * dy <= 25) {
+                    nightSkyWithMoon[y * w + x] = (0xFF shl 24) or (242 shl 16) or (238 shl 8) or 224
+                }
             }
         }
         val stats = engine.analyzeImageStats(nightSkyWithMoon, w, h)
         val moonRes = multiFrameEngine.detectMoonSceneCandidate(nightSkyWithMoon, w, h, stats)
-        assertTrue("Expected lunar disc candidate detection", moonRes.isMoonCandidate)
-        assertTrue("Expected confidence >= 0.52", moonRes.confidence >= 0.52f)
+        assertTrue("Expected lunar disc candidate detection (${moonRes.reason})", moonRes.isMoonCandidate)
+        assertTrue("Expected high circularity >= 0.6", moonRes.circularityScore >= 0.6f)
+        assertTrue("Expected high contrast >= 0.5", moonRes.sceneContrastScore >= 0.5f)
+
+        // Elongated fluorescent tube in dark room must be rejected by circularity check
+        val lightBar = IntArray(w * h) { (0xFF shl 24) or (8 shl 16) or (10 shl 8) or 14 }
+        for (y in 22..24) {
+            for (x in 4..43) {
+                lightBar[y * w + x] = (0xFF shl 24) or (245 shl 16) or (245 shl 8) or 245
+            }
+        }
+        val barStats = engine.analyzeImageStats(lightBar, w, h)
+        val barRes = multiFrameEngine.detectMoonSceneCandidate(lightBar, w, h, barStats)
+        assertFalse("Elongated light bar must not be classified as moon", barRes.isMoonCandidate)
 
         val daylight = IntArray(w * h) { (0xFF shl 24) or (190 shl 16) or (200 shl 8) or 210 }
         val dayStats = engine.analyzeImageStats(daylight, w, h)

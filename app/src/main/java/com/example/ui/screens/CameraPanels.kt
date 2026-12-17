@@ -259,16 +259,16 @@ fun SuperResPanel(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (config.modelLoaded) {
-                            "ONNX Runtime Active · ${config.modelName}"
+                        text = if (config.modelLoaded && config.modelCompatible) {
+                            "ONNX Neural SR Verified · ${config.modelStatusMessage}"
                         } else {
-                            "ONNX Neural Model: Not Loaded (Multi-Frame Sub-Pixel Merge Active)"
+                            config.modelStatusMessage
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (config.modelLoaded) FocusGreen else LumoraAmberBright
+                        color = if (config.modelLoaded && config.modelCompatible) FocusGreen else LumoraAmberBright
                     )
                     Text(
-                        text = "Lumora never fakes neural AI with sharpening. Multi-frame sub-pixel alignment runs natively; import any NCHW float32 .onnx SR model for neural inference.",
+                        text = "Computational multi-frame sub-pixel alignment runs natively without neural hallucination. Neural ONNX reconstruction activates only when you import a compatible RGB NCHW float32 .onnx model.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = OpticalMuted
                     )

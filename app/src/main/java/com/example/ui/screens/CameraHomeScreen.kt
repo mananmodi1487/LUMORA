@@ -390,8 +390,9 @@ fun CameraHomeScreen(
                                 val mp = (telemetry.maxCaptureWidth.toLong() * telemetry.maxCaptureHeight) / 1_000_000.0
                                 String.format("%.0fMP", mp)
                             } else "MAX"
+                            val fpsSuffix = if (telemetry.previewFps >= 1f) " · ${telemetry.previewFps.toInt()}fps" else ""
                             Text(
-                                text = "${focusStatus.name} · $resLabel · ${uiState.aspectRatio.label}",
+                                text = "${focusStatus.name} · $resLabel$fpsSuffix",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = afColor,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -452,19 +453,20 @@ fun CameraHomeScreen(
                                 Column {
                                     Text(
                                         text = if (uiState.moonState.moonSceneDetected) {
-                                            "LUNAR DISC CANDIDATE (${(uiState.moonState.moonConfidence * 100).toInt()}%)"
+                                            "LUNAR DISC LOCKED (${(uiState.moonState.moonConfidence * 100).toInt()}%) · C${(uiState.moonState.circularityScore * 100).toInt()}"
                                         } else {
                                             "MOON MODE · ${uiState.moonState.burstFrames}-FRAME ALIGNMENT"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (uiState.moonState.moonSceneDetected) FocusGreen else OpticalSilver
                                     )
+                                    val modeDetail = if (uiState.superResConfig.aiSuperResEnabled && uiState.superResConfig.modelCompatible) {
+                                        "Computational + ONNX Neural"
+                                    } else {
+                                        "Computational Drizzle Only"
+                                    }
                                     Text(
-                                        text = if (activeSensor?.supportsLogicalMultiCamera == true) {
-                                            "Highlight protection ON · Multi-lens"
-                                        } else {
-                                            "Highlight protection ON · Single sensor (${String.format("%.1fx", telemetry.zoomMax)} max)"
-                                        },
+                                        text = "$modeDetail · ${uiState.moonState.detectionReason.ifEmpty { "EV highlight protection ON" }}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = OpticalMuted
                                     )

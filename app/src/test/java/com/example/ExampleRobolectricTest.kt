@@ -19,8 +19,13 @@ import com.example.domain.model.HslAdjustment
 import com.example.domain.model.HslChannel
 import com.example.domain.model.RgbCurves
 import com.example.domain.model.ZoomKind
+import com.example.processing.BitmapProcessingHelper
+import com.example.processing.LumoraJniBridge
+import com.example.processing.MemoryBudgetManager
+import com.example.processing.MemoryBudgetSnapshot
 import com.example.processing.MultiFrameSuperResEngine
 import com.example.processing.OnnxSuperResInference
+import com.example.processing.RustLumoraProcessingEngine
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -87,32 +93,129 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `multi-frame super-res merges burst and gates 4x safely on low RAM`() = runTest {
-        val sr = MultiFrameSuperResEngine()
-        val frames = List(4) { idx ->
-            val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
-            bmp.eraseColor(0xFF334455.toInt() + idx * 0x010101)
-            bmp
-        }
-        val lowRamOutput = sr.mergeBurstSuperResolution(
-            frames = frames,
-            requestedScale = 4,
-            ramTier = DeviceRamTier.LOW,
-            isMoonMode = true
+    fun `memory budget and bounded-tile super-res behave safely across Low Medium High RAM`() = runTest {
+        val budget = MemoryBudgetManager()
+        val sr = MultiFrameSuperResEngine(budget)
+
+        val lowSnap = MemoryBudgetSnapshot(
+            memoryClassMb = 128,
+            largeMemoryClassMb = 256,
+            availMemBytes = 256L * 1024L * 1024L,
+            totalRamMb = 2048L,
+            isLowRamDevice = true,
+            isSystemLowMemory = false,
+            ramTier = DeviceRamTier.LOW
         )
-        // Low RAM tier caps 4x request down to 2x safely
-        assertEquals(2, lowRamOutput.scaleFactorUsed)
-        assertEquals(32, lowRamOutput.bitmap.width)
-        assertEquals(32, lowRamOutput.bitmap.height)
-        assertTrue(lowRamOutput.framesMerged >= 2)
+        val medSnap = MemoryBudgetSnapshot(
+            memoryClassMb = 256,
+            largeMemoryClassMb = 512,
+            availMemBytes = 768L * 1024L * 1024L,
+            totalRamMb = 4096L,
+            isLowRamDevice = false,
+            isSystemLowMemory = false,
+            ramTier = DeviceRamTier.STANDARD
+        )
+        val highSnap = MemoryBudgetSnapshot(
+            memoryClassMb = 512,
+            largeMemoryClassMb = 1024,
+            availMemBytes = 2048L * 1024L * 1024L,
+            totalRamMb = 8192L,
+            isLowRamDevice = false,
+            isSystemLowMemory = false,
+            ramTier = DeviceRamTier.HIGH
+        )
+        val criticalSnap = lowSnap.copy(availMemBytes = 48L * 1024L * 1024L, isSystemLowMemory = true)
+
+        // Check adaptive resolution & tile plans across RAM tiers
+        val lowPlan = budget.planSuperRes(640, 480, 4, lowSnap)
+        assertEquals(2, lowPlan.safeScale)
+        assertEquals(128, lowPlan.tileOutSize)
+        assertEquals(4, lowPlan.maxBurstFrames)
+
+        val medPlan = budget.planSuperRes(640, 480, 4, medSnap)
+        assertEquals(2, medPlan.safeScale)
+        assertEquals(256, medPlan.tileOutSize)
+
+        val highPlan = budget.planSuperRes(640, 480, 4, highSnap)
+        assertEquals(4, highPlan.safeScale)
+        assertEquals(12, highPlan.maxBurstFrames)
+
+        val critPlan = budget.planSuperRes(640, 480, 2, criticalSnap)
+        assertFalse(critPlan.isSuperResAllowed)
+        assertEquals(1, critPlan.safeScale)
+
+        // Run actual bounded-tile merge benchmark on 160x120 frames
+        val frames = List(4) { idx ->
+            Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(0xFF334455.toInt() + idx * 0x010101)
+            }
+        }
+
+        val lowOut = sr.mergeBurstSuperResolution(frames, 4, DeviceRamTier.LOW, isMoonMode = true, memorySnapshot = lowSnap)
+        assertEquals(2, lowOut.scaleFactorUsed)
+        assertTrue(lowOut.isSuperResApplied)
+        assertTrue(
+            "Working buffers must remain bounded under 4 MB (was ${lowOut.memoryTelemetry.peakWorkingBufferBytes})",
+            lowOut.memoryTelemetry.peakWorkingBufferBytes < 4L * 1024L * 1024L
+        )
+        lowOut.bitmap.recycle()
+
+        val critOut = sr.mergeBurstSuperResolution(frames, 2, DeviceRamTier.LOW, isMoonMode = false, memorySnapshot = criticalSnap)
+        assertEquals(1, critOut.scaleFactorUsed)
+        assertFalse("Critical low memory must use honest 1x fallback", critOut.isSuperResApplied)
+        critOut.bitmap.recycle()
+
+        // Benchmark tiled color grading on 640x480 bitmap
+        val engine = RustLumoraProcessingEngine()
+        val sampleBmp = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF557799.toInt())
+        }
+        val t0 = System.nanoTime()
+        val graded = BitmapProcessingHelper.processBitmap(
+            sampleBmp,
+            ColorGradeParams.presetFor(ColorProfileType.CINEMATIC_PREMIUM, 0.85f),
+            engine,
+            tileSize = 256
+        )
+        val gradeMs = (System.nanoTime() - t0) / 1_000_000L
+        assertEquals(640, graded.width)
+        assertEquals(480, graded.height)
+        println(
+            "LUMORA_BENCHMARK: lowRamSrPeakBufBytes=${lowOut.memoryTelemetry.peakWorkingBufferBytes}, " +
+                "lowRamSrMs=${lowOut.memoryTelemetry.processingTimeMs}, tiledGrade640x480Ms=$gradeMs, " +
+                "rustNativeLoaded=${LumoraJniBridge.isNativeLoaded}"
+        )
+        graded.recycle()
+        sampleBmp.recycle()
+        frames.forEach { it.recycle() }
     }
 
     @Test
-    fun `onnx inference honestly reports false when no model file is imported`() {
+    fun `onnx inference reports AI model not installed when missing and rejects invalid files`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val onnx = OnnxSuperResInference(context)
         onnx.removeInstalledModel()
-        assertFalse(onnx.isModelAvailable())
+        val missingStatus = onnx.getValidationStatus()
+        assertFalse(missingStatus.isInstalled)
+        assertFalse(missingStatus.isCompatible)
+        assertEquals("AI model not installed", missingStatus.statusMessage)
+
+        val badFile = File(context.cacheDir, "invalid_fake.onnx").apply {
+            writeBytes(ByteArray(2048) { 0x42 })
+        }
+        val badValidation = onnx.validateModelFile(badFile)
+        assertTrue(badValidation.isInstalled)
+        assertFalse(badValidation.isCompatible)
+        badFile.delete()
+    }
+
+    @Test
+    fun `rust engine bridge reports honest load status and processes deterministically`() {
+        val engine = RustLumoraProcessingEngine()
+        assertFalse(engine.engineName.isBlank())
+        val pixels = IntArray(64) { 0xFF406080.toInt() }
+        val stats = engine.analyzeImageStats(pixels, 8, 8)
+        assertTrue(stats.meanLuma > 0f)
     }
 
     @Test

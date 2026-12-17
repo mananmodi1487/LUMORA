@@ -8,18 +8,20 @@ import com.example.data.CustomProfileRepository
 import com.example.data.LumoraDatabase
 import com.example.data.MediaStorageRepository
 import com.example.data.SettingsRepository
-import com.example.processing.KotlinLumoraProcessingEngine
 import com.example.processing.LiveFrameAnalyzer
 import com.example.processing.LumoraProcessingEngine
+import com.example.processing.MemoryBudgetManager
 import com.example.processing.MultiFrameSuperResEngine
 import com.example.processing.OnnxSuperResInference
+import com.example.processing.RustLumoraProcessingEngine
 
 class LumoraAppContainer(context: Context) {
     private val appContext = context.applicationContext
 
-    val processingEngine: LumoraProcessingEngine = KotlinLumoraProcessingEngine()
-    val multiFrameSuperResEngine: MultiFrameSuperResEngine = MultiFrameSuperResEngine()
-    val onnxSuperResInference: OnnxSuperResInference = OnnxSuperResInference(appContext)
+    val memoryBudgetManager: MemoryBudgetManager = MemoryBudgetManager(appContext)
+    val processingEngine: LumoraProcessingEngine = RustLumoraProcessingEngine()
+    val multiFrameSuperResEngine: MultiFrameSuperResEngine = MultiFrameSuperResEngine(memoryBudgetManager)
+    val onnxSuperResInference: OnnxSuperResInference = OnnxSuperResInference(appContext, memoryBudgetManager)
     val liveFrameAnalyzer: LiveFrameAnalyzer = LiveFrameAnalyzer(processingEngine, multiFrameSuperResEngine)
     val capabilityManager: DeviceCapabilityManager = DeviceCapabilityManager(appContext)
     val levelSensor: OrientationLevelSensor = OrientationLevelSensor(appContext)

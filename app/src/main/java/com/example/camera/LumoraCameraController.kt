@@ -68,6 +68,10 @@ data class LiveExposureTelemetry(
     val zoomMax: Float = 4f,
     val maxCaptureWidth: Int = 0,
     val maxCaptureHeight: Int = 0,
+    val previewWidth: Int = 0,
+    val previewHeight: Int = 0,
+    val previewFps: Float = 0f,
+    val analysisDurationMs: Long = 0L,
     val supportsRawOutput: Boolean = false
 )
 
@@ -104,6 +108,12 @@ class LumoraCameraController(
     @Volatile
     var computeFocusPeaking: Boolean = false
 
+    @Volatile
+    var detectMoonScene: Boolean = false
+
+    @Volatile
+    private var lastAnalysisTimestampMs: Long = 0L
+
     @OptIn(ExperimentalCamera2Interop::class)
     fun bindCamera(
         lifecycleOwner: LifecycleOwner,
@@ -118,6 +128,7 @@ class LumoraCameraController(
         onLiveAnalysis: (LiveAnalysisOutput) -> Unit,
         onError: (String) -> Unit
     ) {
+        detectMoonScene = (cameraMode == CameraMode.MOON)
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             runCatching {
@@ -139,17 +150,32 @@ class LumoraCameraController(
                     AspectRatioMode.RATIO_16_9 -> AspectRatio.RATIO_16_9
                     else -> AspectRatio.RATIO_4_3
                 }
+                val aspectStrategy = AspectRatioStrategy(targetAspect, AspectRatioStrategy.FALLBACK_RULE_AUTO)
 
-                // Highest available preview and still resolutions prevent soft/upscaled preview & capture streams
-                val highResSelector = ResolutionSelector.Builder()
-                    .setAspectRatioStrategy(
-                        AspectRatioStrategy(targetAspect, AspectRatioStrategy.FALLBACK_RULE_AUTO)
+                // Separate Preview stream (smooth 1080p) from full sensor still capture
+                val previewTargetSize = if (targetAspect == AspectRatio.RATIO_16_9) {
+                    android.util.Size(1920, 1080)
+                } else {
+                    android.util.Size(1440, 1080)
+                }
+                val previewSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(aspectStrategy)
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            previewTargetSize,
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                        )
                     )
+                    .build()
+
+                // Dedicated full-sensor resolution selector for still ImageCapture only
+                val stillHighResSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(aspectStrategy)
                     .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
                     .build()
 
                 val previewBuilder = Preview.Builder()
-                    .setResolutionSelector(highResSelector)
+                    .setResolutionSelector(previewSelector)
 
                 val previewExtender = Camera2Interop.Extender(previewBuilder)
                 previewExtender.setCaptureRequestOption(
@@ -172,6 +198,8 @@ class LumoraCameraController(
                     CaptureRequest.NOISE_REDUCTION_MODE,
                     CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY
                 )
+                var fpsWindowStartMs = System.currentTimeMillis()
+                var fpsFrameCount = 0
                 previewExtender.setSessionCaptureCallback(
                     object : CameraCaptureSession.CaptureCallback() {
                         override fun onCaptureCompleted(
@@ -179,17 +207,27 @@ class LumoraCameraController(
                             request: CaptureRequest,
                             result: TotalCaptureResult
                         ) {
+                            fpsFrameCount++
+                            val now = System.currentTimeMillis()
+                            var nextFps: Float? = null
+                            if (now - fpsWindowStartMs >= 1000L) {
+                                nextFps = (fpsFrameCount * 1000f) / (now - fpsWindowStartMs).coerceAtLeast(1L)
+                                fpsFrameCount = 0
+                                fpsWindowStartMs = now
+                            }
+
                             val iso = result.get(TotalCaptureResult.SENSOR_SENSITIVITY)
                             val exp = result.get(TotalCaptureResult.SENSOR_EXPOSURE_TIME)
                             val focus = result.get(TotalCaptureResult.LENS_FOCUS_DISTANCE)
                             val af = result.get(TotalCaptureResult.CONTROL_AF_STATE)
                             val cur = _telemetry.value
-                            if (cur.iso != iso || cur.exposureTimeNs != exp || cur.afState != af) {
+                            if (cur.iso != iso || cur.exposureTimeNs != exp || cur.afState != af || nextFps != null) {
                                 _telemetry.value = cur.copy(
                                     iso = iso,
                                     exposureTimeNs = exp,
                                     focusDistance = focus,
-                                    afState = af
+                                    afState = af,
+                                    previewFps = nextFps ?: cur.previewFps
                                 )
                             }
                         }
@@ -201,9 +239,14 @@ class LumoraCameraController(
                 }
                 preview = newPreview
 
+                // Lightweight 640x480 ImageAnalysis keeps preview silky-smooth with zero frame stalls
                 val analysisResSelector = ResolutionSelector.Builder()
-                    .setAspectRatioStrategy(
-                        AspectRatioStrategy(targetAspect, AspectRatioStrategy.FALLBACK_RULE_AUTO)
+                    .setAspectRatioStrategy(aspectStrategy)
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            android.util.Size(640, 480),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                        )
                     )
                     .build()
 
@@ -214,7 +257,19 @@ class LumoraCameraController(
                     .also { analysis ->
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
                             proxy.use { frame ->
-                                val out = frameAnalyzer.analyzeImageProxy(frame, computeFocusPeaking)
+                                val now = System.currentTimeMillis()
+                                if (now - lastAnalysisTimestampMs < 80L) {
+                                    return@use
+                                }
+                                lastAnalysisTimestampMs = now
+                                val out = frameAnalyzer.analyzeImageProxy(
+                                    image = frame,
+                                    computeFocusPeaking = computeFocusPeaking,
+                                    detectMoonScene = detectMoonScene
+                                )
+                                _telemetry.value = _telemetry.value.copy(
+                                    analysisDurationMs = out.analysisDurationMs
+                                )
                                 onLiveAnalysis(out)
                             }
                         }
@@ -252,7 +307,7 @@ class LumoraCameraController(
                     )
                 } else {
                     val captureBuilder = ImageCapture.Builder()
-                        .setResolutionSelector(highResSelector)
+                        .setResolutionSelector(stillHighResSelector)
                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                         .setJpegQuality(100)
                         .setFlashMode(mapFlashMode(flashMode))
@@ -280,11 +335,14 @@ class LumoraCameraController(
                 }.getOrDefault(false)
 
                 val captureRes = imageCapture?.resolutionInfo?.resolution
+                val previewRes = newPreview.resolutionInfo?.resolution
                 _telemetry.value = _telemetry.value.copy(
                     zoomMin = zoomState?.minZoomRatio ?: 1f,
                     zoomMax = zoomState?.maxZoomRatio ?: 4f,
                     maxCaptureWidth = captureRes?.width ?: 0,
                     maxCaptureHeight = captureRes?.height ?: 0,
+                    previewWidth = previewRes?.width ?: 0,
+                    previewHeight = previewRes?.height ?: 0,
                     supportsRawOutput = rawSupported
                 )
 

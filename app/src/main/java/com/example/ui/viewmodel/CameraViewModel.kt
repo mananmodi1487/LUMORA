@@ -170,13 +170,14 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     }
 
     fun refreshOnnxModelStatus() {
-        val loaded = container.onnxSuperResInference.isModelAvailable()
-        val name = container.onnxSuperResInference.getInstalledModelName()
+        val validation = container.onnxSuperResInference.getValidationStatus()
         _uiState.update {
             it.copy(
                 superResConfig = it.superResConfig.copy(
-                    modelLoaded = loaded,
-                    modelName = name
+                    modelLoaded = validation.isInstalled,
+                    modelCompatible = validation.isCompatible,
+                    modelName = validation.modelName,
+                    modelStatusMessage = validation.statusMessage
                 )
             )
         }
@@ -185,11 +186,12 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     fun importOnnxModel(uri: Uri) {
         viewModelScope.launch {
             container.onnxSuperResInference.importOnnxModel(uri)
-                .onSuccess { name ->
+                .onSuccess { validation ->
                     refreshOnnxModelStatus()
-                    showToast("Loaded ONNX model: $name")
+                    showToast(validation.statusMessage)
                 }
                 .onFailure { err ->
+                    refreshOnnxModelStatus()
                     showToast(err.localizedMessage ?: "Invalid ONNX super-resolution model")
                 }
         }
@@ -198,7 +200,7 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     fun removeOnnxModel() {
         container.onnxSuperResInference.removeInstalledModel()
         refreshOnnxModelStatus()
-        showToast("Removed local ONNX model")
+        showToast("AI model not installed")
     }
 
     fun startSensors() = container.levelSensor.start()
@@ -234,7 +236,11 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
                             liveStats = output.stats,
                             moonState = cur.moonState.copy(
                                 moonSceneDetected = output.moonDetection.isMoonCandidate,
-                                moonConfidence = output.moonDetection.confidence
+                                moonConfidence = output.moonDetection.confidence,
+                                circularityScore = output.moonDetection.circularityScore,
+                                edgeConsistencyScore = output.moonDetection.edgeConsistencyScore,
+                                sceneContrastScore = output.moonDetection.sceneContrastScore,
+                                detectionReason = output.moonDetection.reason
                             )
                         )
                     }

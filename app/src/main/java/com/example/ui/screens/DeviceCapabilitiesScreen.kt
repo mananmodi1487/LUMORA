@@ -86,9 +86,16 @@ fun DeviceCapabilitiesScreen(
                         Text("COMPUTATIONAL & MEMORY ARCHITECTURE", style = MaterialTheme.typography.labelSmall, color = OpticalCyan)
                         Spacer(modifier = Modifier.height(6.dp))
                         LabeledMetricRow("Active Color Engine", engineName)
-                        LabeledMetricRow("Rust NDK / JNI Engine", "Interface ready; Kotlin engine active (no NDK in build container)")
-                        LabeledMetricRow("Multi-Frame Super-Res", "Active (Sub-pixel alignment + 2×/4× Drizzle)")
-                        LabeledMetricRow("ONNX Neural Runtime", "ONNX Runtime 1.20.0 (MIT) · Optional .onnx import")
+                        LabeledMetricRow(
+                            "Rust NDK / JNI Engine",
+                            if (com.example.processing.LumoraJniBridge.isNativeLoaded) {
+                                "Native liblumora_engine.so loaded & active"
+                            } else {
+                                "Crate & JNI bridge built; .so requires NDK + cargo-ndk (${com.example.processing.LumoraJniBridge.nativeLoadError ?: "not packaged"})"
+                            }
+                        )
+                        LabeledMetricRow("Multi-Frame Super-Res", "Bounded-tile sub-pixel drizzle + proxy alignment (~2 MB working buffers)")
+                        LabeledMetricRow("ONNX Neural Runtime", "ONNX Runtime 1.20.0 (MIT) · Optional .onnx with strict shape/dtype/norm checks")
                         LabeledMetricRow("Device Memory", "${capabilities.totalRamMb} MB · ${capabilities.ramTier.label}")
                         LabeledMetricRow("4× Super-Res Eligibility", if (capabilities.ramTier.supports4xSuperRes) "Enabled (6+ GB RAM)" else "Capped at 2× (Low/Standard RAM)")
                     }

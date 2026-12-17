@@ -167,63 +167,47 @@ class MediaStorageRepository(
         val prefix = if (cameraMode == CameraMode.MOON) "LUMORA_MOON" else "LUMORA_SR"
         val displayName = "${prefix}_${dateStamp}.jpg"
 
-        // Cap decoded burst frame dimension based on RAM tier to prevent OOM
-        val burstMaxDim = when (ramTier) {
-            DeviceRamTier.LOW -> 1440
-            DeviceRamTier.STANDARD -> 2048
-            DeviceRamTier.HIGH -> if (thermalBalanced) 2560 else 3072
-        }
-
-        val decodedFrames = frames.mapNotNull { payload ->
-            coroutineContext.ensureActive()
-            val decoded = multiFrameEngine.decodeBurstFrame(payload.jpegBytes, payload.rotationDegrees, burstMaxDim)
-            if (decoded != null && mirrorHorizontally) {
-                val mirrored = applyOrientationAndMirror(decoded, 0, true)
-                if (mirrored !== decoded) decoded.recycle()
-                mirrored
-            } else {
-                decoded
-            }
-        }
-        if (decodedFrames.isEmpty()) throw IllegalStateException("Failed to decode burst frames")
-
         // Preserve full-resolution original of frame 0 before any merging or grading
         val originalPath: String? = if (preserveOriginal) {
             val origFull = BitmapProcessingHelper.decodeSampledBitmap(frames[0].jpegBytes, 8192)
             val oriented = origFull?.let { applyOrientationAndMirror(it, frames[0].rotationDegrees, mirrorHorizontally) }
             val file = File(originalsDir, "${id}_orig.jpg")
             if (oriented != null) {
-                FileOutputStream(file).use { out ->
-                    oriented.compress(Bitmap.CompressFormat.JPEG, 100, out)
+                try {
+                    FileOutputStream(file).use { out ->
+                        oriented.compress(Bitmap.CompressFormat.JPEG, 100, out)
+                    }
+                } finally {
+                    if (origFull !== oriented && !origFull.isRecycled) origFull.recycle()
+                    if (!oriented.isRecycled) oriented.recycle()
                 }
-                if (oriented !== origFull) origFull.recycle()
-                oriented.recycle()
                 file.absolutePath
             } else null
         } else null
 
-        val merged = multiFrameEngine.mergeBurstSuperResolution(
-            frames = decodedFrames,
+        val merged = multiFrameEngine.mergeBurstFromJpegPayloads(
+            payloads = frames,
+            mirrorHorizontally = mirrorHorizontally,
             requestedScale = requestedScale,
-            ramTier = ramTier,
             isMoonMode = cameraMode == CameraMode.MOON
         )
-        decodedFrames.forEach { if (!it.isRecycled) it.recycle() }
 
         var superResBitmap = merged.bitmap
         var methodLabel = merged.methodLabel
 
-        // Optional real ONNX Runtime inference if user installed a valid .onnx model & enabled AI SR
-        if (useOnnxIfAvailable && ramTier.supportsNeuralSr && onnxInference?.isModelAvailable() == true) {
+        // Optional real ONNX Runtime inference ONLY if user installed a validated .onnx model & enabled AI SR
+        if (useOnnxIfAvailable && ramTier.supportsNeuralSr && onnxInference?.getValidationStatus()?.isCompatible == true) {
             val nnResult = onnxInference.runTiledSuperResolution(superResBitmap)
-            nnResult.onSuccess { (nnBmp, nnScale) ->
-                if (nnBmp !== superResBitmap) superResBitmap.recycle()
-                superResBitmap = nnBmp
-                methodLabel = "$methodLabel + ONNX ${nnScale}× AI"
+            nnResult.onSuccess { nnOut ->
+                if (nnOut.bitmap !== superResBitmap && !superResBitmap.isRecycled) {
+                    superResBitmap.recycle()
+                }
+                superResBitmap = nnOut.bitmap
+                methodLabel = "$methodLabel + ONNX ${nnOut.scaleFactor}× Neural SR"
             }
         }
 
-        // Apply Lumora Color Engine grade separately from detail enhancement
+        // Apply Lumora Color Engine grade separately from detail enhancement (tiled for bounded RAM)
         val effectiveParams = resolveModeParams(superResBitmap, gradeParams, cameraMode, hdrEnabled)
         val finalBitmap = if (effectiveParams.profileType == ColorProfileType.ORIGINAL) {
             superResBitmap
@@ -234,7 +218,7 @@ class MediaStorageRepository(
         val uri = saveBitmapToMediaStore(finalBitmap, displayName, exportQuality.jpegQuality)
         val outW = finalBitmap.width
         val outH = finalBitmap.height
-        if (finalBitmap !== superResBitmap) finalBitmap.recycle()
+        if (finalBitmap !== superResBitmap && !finalBitmap.isRecycled) finalBitmap.recycle()
         if (!superResBitmap.isRecycled) superResBitmap.recycle()
 
         val (parsedIso, parsedShutter, parsedFocal) = parseExifTelemetry(

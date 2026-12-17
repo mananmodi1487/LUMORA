@@ -80,7 +80,9 @@ data class SuperResConfig(
     val targetScale: SuperResScale = SuperResScale.X2,
     val burstFrameCount: Int = 8,
     val modelLoaded: Boolean = false,
-    val modelName: String? = null
+    val modelCompatible: Boolean = false,
+    val modelName: String? = null,
+    val modelStatusMessage: String = "AI model not installed"
 )
 
 data class MoonModeState(
@@ -89,6 +91,11 @@ data class MoonModeState(
     val isStableForCapture: Boolean = true,
     val moonSceneDetected: Boolean = false,
     val moonConfidence: Float = 0f,
+    val circularityScore: Float = 0f,
+    val edgeConsistencyScore: Float = 0f,
+    val sceneContrastScore: Float = 0f,
+    val detectionReason: String = "",
+    val lastAlignmentQuality: Float? = null,
     val highlightProtectionEnabled: Boolean = true,
     val aiEnhanceEnabled: Boolean = false
 )

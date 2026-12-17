@@ -18,12 +18,9 @@ import kotlin.math.roundToInt
 class DeviceCapabilityManager(private val context: Context) {
 
     fun detectCapabilities(): DeviceCameraCapabilities {
-        val totalRamMb = detectTotalRamMb()
-        val ramTier = when {
-            totalRamMb < 3072L -> DeviceRamTier.LOW
-            totalRamMb < 5632L -> DeviceRamTier.STANDARD
-            else -> DeviceRamTier.HIGH
-        }
+        val memSnapshot = com.example.processing.MemoryBudgetManager(context).snapshot()
+        val totalRamMb = memSnapshot.totalRamMb
+        val ramTier = memSnapshot.ramTier
 
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
             ?: return DeviceCameraCapabilities(

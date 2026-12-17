@@ -6,9 +6,11 @@ import android.graphics.Color
 import android.graphics.Matrix
 import androidx.camera.core.ImageProxy
 import com.example.domain.model.ColorGradeParams
+import com.example.domain.model.ColorProfileType
 import com.example.domain.model.ImageStats
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -22,6 +24,7 @@ class LiveFrameAnalyzer(
 ) {
     private var reusableSamplePixels = IntArray(0)
     private var focusPeakingBitmap: Bitmap? = null
+    private var rotatedPeakingBitmap: Bitmap? = null
     private var focusPeakingPixels = IntArray(0)
 
     fun analyzeImageProxy(
@@ -29,11 +32,12 @@ class LiveFrameAnalyzer(
         computeFocusPeaking: Boolean,
         detectMoonScene: Boolean = false
     ): LiveAnalysisOutput {
+        val startNs = System.nanoTime()
         val width = image.width
         val height = image.height
         val planes = image.planes
         if (planes.isEmpty() || width <= 0 || height <= 0) {
-            return LiveAnalysisOutput(ImageStats(), null, MoonDetectionResult(false, 0f))
+            return LiveAnalysisOutput(ImageStats(), null, MoonDetectionResult(false, 0f), 0L)
         }
 
         val yPlane = planes[0]
@@ -93,10 +97,12 @@ class LiveFrameAnalyzer(
             null
         }
 
+        val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
         return LiveAnalysisOutput(
             stats = stats,
             focusPeakingBitmap = peaking,
-            moonDetection = moonResult
+            moonDetection = moonResult,
+            analysisDurationMs = elapsedMs
         )
     }
 
@@ -128,40 +134,112 @@ class LiveFrameAnalyzer(
             }
         }
 
-        val bmp = focusPeakingBitmap?.takeIf { it.width == w && it.height == h }
-            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { focusPeakingBitmap = it }
+        val bmp = focusPeakingBitmap?.takeIf { !it.isRecycled && it.width == w && it.height == h }
+            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                focusPeakingBitmap?.recycle()
+                focusPeakingBitmap = it
+            }
         bmp.setPixels(focusPeakingPixels, 0, w, 0, 0, w, h)
 
-        return if (rotationDegrees != 0) {
-            val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-            Bitmap.createBitmap(bmp, 0, 0, w, h, matrix, false)
-        } else {
-            bmp
-        }
+        if (rotationDegrees == 0) return bmp
+
+        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+        val nextRotated = Bitmap.createBitmap(bmp, 0, 0, w, h, matrix, false)
+        rotatedPeakingBitmap?.let { prev -> if (prev !== nextRotated && !prev.isRecycled) prev.recycle() }
+        rotatedPeakingBitmap = nextRotated
+        return nextRotated
     }
 }
 
 data class LiveAnalysisOutput(
     val stats: ImageStats,
     val focusPeakingBitmap: Bitmap?,
-    val moonDetection: MoonDetectionResult = MoonDetectionResult(false, 0f)
+    val moonDetection: MoonDetectionResult = MoonDetectionResult(false, 0f),
+    val analysisDurationMs: Long = 0L
 )
 
 object BitmapProcessingHelper {
 
+    /**
+     * Bounded-tile bitmap grading: processes images in 512x512 tiles with a 4px halo so
+     * 12-48 MP photographs never allocate duplicate full-frame IntArray buffers (~3 MB working peak).
+     */
     fun processBitmap(
         source: Bitmap,
         params: ColorGradeParams,
         engine: LumoraProcessingEngine,
-        preserveStats: ImageStats? = null
+        preserveStats: ImageStats? = null,
+        tileSize: Int = 512
     ): Bitmap {
         val w = source.width
         val h = source.height
-        val pixels = IntArray(w * h)
-        source.getPixels(pixels, 0, w, 0, 0, w, h)
-        val processed = engine.processArgbBuffer(pixels, w, h, params, preserveStats)
+        if (w <= 0 || h <= 0) return source
+
+        if (params.profileType == ColorProfileType.ORIGINAL) {
+            return source.copy(Bitmap.Config.ARGB_8888, false)
+        }
+
+        // Fast small-image path avoids tiling overhead on previews & thumbnails
+        if (w <= tileSize && h <= tileSize) {
+            val pixels = IntArray(w * h)
+            source.getPixels(pixels, 0, w, 0, 0, w, h)
+            val processed = engine.processArgbBuffer(pixels, w, h, params, preserveStats)
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            out.setPixels(processed, 0, w, 0, 0, w, h)
+            return out
+        }
+
+        // Precompute scene statistics from a small 240px proxy so adaptive grading is tile-consistent
+        val globalStats = preserveStats ?: run {
+            val sw = 240
+            val sh = ((240f * h) / w.coerceAtLeast(1)).roundToInt().coerceIn(32, 320)
+            val thumb = Bitmap.createScaledBitmap(source, sw, sh, true)
+            val thumbPx = IntArray(sw * sh)
+            thumb.getPixels(thumbPx, 0, sw, 0, 0, sw, sh)
+            if (thumb !== source) thumb.recycle()
+            engine.analyzeImageStats(thumbPx, sw, sh)
+        }
+
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        out.setPixels(processed, 0, w, 0, 0, w, h)
+        val halo = 4
+        val maxTileBuf = (tileSize + halo * 2) * (tileSize + halo * 2)
+        var tileBuf = IntArray(maxTileBuf)
+
+        var y0 = 0
+        while (y0 < h) {
+            val validH = min(tileSize, h - y0)
+            var x0 = 0
+            while (x0 < w) {
+                val validW = min(tileSize, w - x0)
+                val extX0 = max(0, x0 - halo)
+                val extY0 = max(0, y0 - halo)
+                val extX1 = min(w, x0 + validW + halo)
+                val extY1 = min(h, y0 + validH + halo)
+                val extW = extX1 - extX0
+                val extH = extY1 - extY0
+                val needed = extW * extH
+
+                val inputSlice = if (needed == tileBuf.size) {
+                    tileBuf
+                } else {
+                    IntArray(needed).also { if (needed <= maxTileBuf) tileBuf = it }
+                }
+                source.getPixels(inputSlice, 0, extW, extX0, extY0, extW, extH)
+                val gradedSlice = engine.processArgbBuffer(
+                    sourcePixels = inputSlice,
+                    width = extW,
+                    height = extH,
+                    params = params,
+                    preserveInputStats = globalStats
+                )
+
+                val offX = x0 - extX0
+                val offY = y0 - extY0
+                out.setPixels(gradedSlice, offY * extW + offX, extW, x0, y0, validW, validH)
+                x0 += tileSize
+            }
+            y0 += tileSize
+        }
         return out
     }
 
