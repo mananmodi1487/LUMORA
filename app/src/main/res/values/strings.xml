@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Lumora</string>
+    <string name="tagline">Shoot beautifully. Control everything.</string>
+    <string name="camera_permission_title">Camera Access Required</string>
+    <string name="camera_permission_body">Lumora Camera uses your device camera locally to capture, grade, and save photographs on your device. No photos ever leave your phone.</string>
+    <string name="grant_camera_permission">Enable Camera</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="cd_shutter">Capture photo</string>
+    <string name="cd_record_start">Start recording video</string>
+    <string name="cd_record_stop">Stop recording video</string>
+    <string name="cd_switch_camera">Switch front or back camera</string>
+    <string name="cd_gallery">Open Lumora Gallery</string>
+    <string name="cd_settings">Camera Settings</string>
+    <string name="cd_flash">Toggle flash mode</string>
+    <string name="cd_timer">Toggle capture timer</string>
+    <string name="cd_aspect_ratio">Change aspect ratio</string>
+    <string name="cd_grid">Toggle composition grid</string>
+    <string name="cd_back">Navigate back</string>
+</resources>
