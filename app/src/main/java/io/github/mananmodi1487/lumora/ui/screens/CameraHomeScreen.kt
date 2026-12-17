@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
@@ -15,15 +16,16 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,22 +39,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.Exposure
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FlashlightOn
-import androidx.compose.material.icons.rounded.GridOff
-import androidx.compose.material.icons.rounded.GridOn
-import androidx.compose.material.icons.rounded.HdrOn
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,31 +74,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import io.github.mananmodi1487.lumora.BuildConfig
 import io.github.mananmodi1487.lumora.R
 import io.github.mananmodi1487.lumora.domain.model.AspectRatioMode
 import io.github.mananmodi1487.lumora.domain.model.CameraMode
 import io.github.mananmodi1487.lumora.domain.model.FlashModeOption
 import io.github.mananmodi1487.lumora.domain.model.FocusStatus
-import io.github.mananmodi1487.lumora.domain.model.GridOverlayMode
+import io.github.mananmodi1487.lumora.domain.model.LensOption
+import io.github.mananmodi1487.lumora.domain.model.SuperResConfig
 import io.github.mananmodi1487.lumora.domain.model.ZoomKind
 import io.github.mananmodi1487.lumora.ui.components.CompositionGridOverlay
+import io.github.mananmodi1487.lumora.ui.components.DebugDiagnosticsOverlay
 import io.github.mananmodi1487.lumora.ui.components.FocusPeakingOverlayView
 import io.github.mananmodi1487.lumora.ui.components.FocusReticleOverlay
-import io.github.mananmodi1487.lumora.ui.components.GlassChipButton
 import io.github.mananmodi1487.lumora.ui.components.GlassIconButton
 import io.github.mananmodi1487.lumora.ui.components.GlassPanel
 import io.github.mananmodi1487.lumora.ui.components.LiveHistogramCard
@@ -119,6 +121,18 @@ import io.github.mananmodi1487.lumora.ui.theme.OpticalSilver
 import io.github.mananmodi1487.lumora.ui.theme.RecordCrimson
 import io.github.mananmodi1487.lumora.ui.viewmodel.CameraViewModel
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+
+private val PRIMARY_CAMERA_MODES = listOf(
+    CameraMode.AUTO,
+    CameraMode.VIDEO,
+    CameraMode.PORTRAIT,
+    CameraMode.NIGHT,
+    CameraMode.MOON
+)
+
+private val DockScrimColor = Color(0x99080A0E)
+private val TopChromeBg = Color(0x66080A0E)
 
 @Composable
 fun CameraHomeScreen(
@@ -130,14 +144,13 @@ fun CameraHomeScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Root collects only low-frequency structural UI state so 30-60Hz sensor/telemetry
+    // streams never trigger full-screen Compose recomposition.
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val customProfiles by viewModel.customProfiles.collectAsStateWithLifecycle()
     val galleryItems by viewModel.galleryItems.collectAsStateWithLifecycle()
-    val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
-    val focusStatus by viewModel.focusStatus.collectAsStateWithLifecycle()
-    val levelReading by viewModel.levelReading.collectAsStateWithLifecycle()
-    val focusPeakingBitmap by viewModel.focusPeakingOverlay.collectAsStateWithLifecycle()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -168,12 +181,18 @@ fun CameraHomeScreen(
         }
     }
 
+    val hasAnyDrawerOpen = uiState.showProDrawer || uiState.showProfileDrawer ||
+        uiState.showSuperResDrawer || uiState.showAdvancedColorSheet
+    BackHandler(enabled = hasAnyDrawerOpen) {
+        viewModel.closeAllDrawers()
+    }
+
     DisposableEffect(Unit) {
         viewModel.startSensors()
         onDispose { viewModel.stopSensors() }
     }
 
-    // PERFORMANCE mode uses SurfaceView hardware compositor for crystal-clear, unblurred preview
+    // Hardware SurfaceView compositor: crystal-clear, low-latency viewfinder with zero blur
     val previewView = remember {
         PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.PERFORMANCE
@@ -188,12 +207,15 @@ fun CameraHomeScreen(
     LaunchedEffect(focusTapOffset) {
         if (focusTapOffset != null) {
             showFocusReticle = true
-            delay(2200L)
+            delay(2000L)
             showFocusReticle = false
         }
     }
 
     val activeSensor = uiState.capabilities.forFacing(uiState.isFrontCamera)
+    val latestPhotoUri = remember(galleryItems.firstOrNull()?.mediaStoreUri) {
+        galleryItems.firstOrNull()?.mediaStoreUri?.let(Uri::parse)
+    }
 
     Box(
         modifier = Modifier
@@ -213,7 +235,7 @@ fun CameraHomeScreen(
                 onOpenCapabilities = onOpenCapabilities
             )
         } else {
-            // 1. CRYSTAL-CLEAR FULL-SCREEN EDGE-TO-EDGE CAMERA VIEWFINDER
+            // 1. EDGE-TO-EDGE CRISP HARDWARE VIEWFINDER
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -232,8 +254,8 @@ fun CameraHomeScreen(
                     modifier = frameModifier
                         .pointerInput(Unit) {
                             detectTransformGestures { _, _, zoom, _ ->
-                                if (kotlin.math.abs(zoom - 1f) > 0.01f) {
-                                    viewModel.setZoomRatio(uiState.zoomRatio * zoom)
+                                if (abs(zoom - 1f) > 0.01f) {
+                                    viewModel.zoomBy(zoom)
                                 }
                             }
                         }
@@ -252,58 +274,36 @@ fun CameraHomeScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    if (uiState.cameraMode == CameraMode.PRO && uiState.proControls.focusPeakingEnabled) {
-                        FocusPeakingOverlayView(bitmap = focusPeakingBitmap)
+                    if (uiState.proControls.focusPeakingEnabled && uiState.cameraMode != CameraMode.VIDEO) {
+                        PeakingOverlayHost(viewModel = viewModel)
                     }
 
                     CompositionGridOverlay(mode = uiState.gridMode)
 
-                    FocusReticleOverlay(
+                    FocusReticleHost(
+                        viewModel = viewModel,
                         tapOffset = focusTapOffset,
                         visible = showFocusReticle,
-                        locked = focusStatus == FocusStatus.LOCKED || uiState.proControls.afLocked
+                        manualAfLocked = uiState.proControls.afLocked
                     )
 
                     if (uiState.proControls.showLevelIndicator) {
-                        OpticalLevelIndicator(
-                            level = levelReading,
+                        LevelIndicatorHost(
+                            viewModel = viewModel,
                             modifier = Modifier.align(Alignment.Center)
                         )
                     }
                 }
             }
 
-            // Subtle top & bottom gradient scrims strictly behind chrome (never blurring viewfinder)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(110.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(ObsidianBlack.copy(alpha = 0.72f), Color.Transparent)
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(250.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, ObsidianBlack.copy(alpha = 0.78f), ObsidianBlack.copy(alpha = 0.94f))
-                        )
-                    )
-            )
-
-            // 2. TOP HARDWARE & STATUS BAR (Settings · Flash · Timer · HDR · Stabilization)
+            // 2. MINIMAL FLAGSHIP TOP UTILITY BAR (Flash · Timer · Pro/EV · Settings)
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
+                    .background(TopChromeBg)
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -311,13 +311,6 @@ fun CameraHomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    GlassIconButton(
-                        icon = Icons.Rounded.Settings,
-                        contentDescription = stringResource(R.string.cd_settings),
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("settings_btn")
-                    )
-
                     val flashIcon = when (uiState.flashMode) {
                         FlashModeOption.OFF -> Icons.Rounded.FlashOff
                         FlashModeOption.AUTO -> Icons.Rounded.FlashAuto
@@ -328,7 +321,7 @@ fun CameraHomeScreen(
                         icon = flashIcon,
                         contentDescription = stringResource(R.string.cd_flash),
                         active = uiState.flashMode != FlashModeOption.OFF,
-                        badgeText = uiState.flashMode.label,
+                        badgeText = if (uiState.flashMode != FlashModeOption.OFF) uiState.flashMode.label else null,
                         onClick = { viewModel.cycleFlashMode() },
                         modifier = Modifier.testTag("flash_toggle_btn")
                     )
@@ -342,143 +335,57 @@ fun CameraHomeScreen(
                         modifier = Modifier.testTag("timer_toggle_btn")
                     )
 
+                    val proActive = uiState.showProDrawer ||
+                        uiState.proControls.manualExposureEnabled ||
+                        uiState.proControls.manualFocusEnabled ||
+                        uiState.proControls.exposureCompensationIndex != 0
                     GlassIconButton(
-                        icon = Icons.Rounded.HdrOn,
-                        contentDescription = "Toggle HDR tone mapping",
-                        active = uiState.proControls.hdrModeEnabled,
-                        onClick = {
-                            viewModel.updateProControls { it.copy(hdrModeEnabled = !it.hdrModeEnabled) }
+                        icon = Icons.Rounded.Exposure,
+                        contentDescription = "Open Pro controls",
+                        active = proActive,
+                        badgeText = if (uiState.proControls.exposureCompensationIndex != 0) {
+                            "${if (uiState.proControls.exposureCompensationIndex > 0) "+" else ""}${uiState.proControls.exposureCompensationIndex}EV"
+                        } else {
+                            "PRO"
                         },
-                        modifier = Modifier.testTag("hdr_toggle_btn")
+                        onClick = viewModel::toggleProDrawer,
+                        modifier = Modifier.testTag("pro_drawer_btn")
                     )
 
-                    val stabLabel = when {
-                        activeSensor?.supportsOis == true -> "OIS"
-                        activeSensor?.supportsVideoStabilization == true -> "STAB"
-                        else -> "NO-OIS"
-                    }
-                    GlassPanel(shape = RoundedCornerShape(50)) {
-                        Text(
-                            text = stabLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (stabLabel == "NO-OIS") OpticalMuted else FocusGreen,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                        )
-                    }
+                    GlassIconButton(
+                        icon = Icons.Rounded.Settings,
+                        contentDescription = stringResource(R.string.cd_settings),
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("settings_btn")
+                    )
                 }
 
-                // Compact Sub-bar: Telemetry, Focus state, Zoom Classification, Histogram, Moon HUD
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    val showHist = (uiState.cameraMode == CameraMode.PRO && uiState.proControls.showHistogram) ||
-                        (uiState.cameraMode != CameraMode.PRO && settings.showHistogramInAuto)
-                    if (showHist) {
-                        LiveHistogramCard(stats = uiState.liveStats)
-                    } else {
-                        // Crisp minimal focus + resolution readout pill
-                        GlassPanel(shape = RoundedCornerShape(50)) {
-                            val afColor = when (focusStatus) {
-                                FocusStatus.LOCKED -> FocusGreen
-                                FocusStatus.FOCUSING -> LumoraAmberBright
-                                FocusStatus.MANUAL -> OpticalCyan
-                                FocusStatus.CONTINUOUS -> OpticalSilver
-                            }
-                            val resLabel = if (telemetry.maxCaptureWidth > 0) {
-                                val mp = (telemetry.maxCaptureWidth.toLong() * telemetry.maxCaptureHeight) / 1_000_000.0
-                                String.format("%.0fMP", mp)
-                            } else "MAX"
-                            val fpsSuffix = if (telemetry.previewFps >= 1f) " · ${telemetry.previewFps.toInt()}fps" else ""
-                            Text(
-                                text = "${focusStatus.name} · $resLabel$fpsSuffix",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = afColor,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-
-                    // Exposure + Zoom Kind Pill
-                    GlassPanel(shape = RoundedCornerShape(12.dp)) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            horizontalAlignment = Alignment.End
-                        ) {
-                            val shutterTxt = telemetry.exposureTimeNs?.let { formatShutterNs(it) } ?: "AUTO"
-                            val isoTxt = telemetry.iso?.let { "ISO $it" } ?: "AUTO"
-                            Text(
-                                text = "$isoTxt · $shutterTxt",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OpticalSilver
-                            )
-                            Text(
-                                text = String.format(
-                                    "%.1fx %s · %s",
-                                    uiState.zoomRatio,
-                                    if (uiState.zoomKind == ZoomKind.OPTICAL) "OPTICAL" else "DIGITAL",
-                                    uiState.activeGradeParams.profileType.shortCode
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (uiState.zoomKind == ZoomKind.OPTICAL) LumoraAmberBright else OpticalCyan
-                            )
-                        }
-                    }
-                }
-
-                // Dedicated Moon Mode Live HUD
-                if (uiState.cameraMode == CameraMode.MOON) {
-                    GlassPanel(
+                // Contextual HUD row: stays empty/clean in default Photo mode unless user enables Histogram, Moon, Video REC, or Debug HUD
+                val showHist = uiState.proControls.showHistogram ||
+                    (uiState.cameraMode != CameraMode.PRO && settings.showHistogramInAuto)
+                if (showHist || (BuildConfig.DEBUG && settings.showDiagnosticsHud)) {
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.NightsStay,
-                                    contentDescription = null,
-                                    tint = LumoraAmberBright,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = if (uiState.moonState.moonSceneDetected) {
-                                            "LUNAR DISC LOCKED (${(uiState.moonState.moonConfidence * 100).toInt()}%) · C${(uiState.moonState.circularityScore * 100).toInt()}"
-                                        } else {
-                                            "MOON MODE · ${uiState.moonState.burstFrames}-FRAME ALIGNMENT"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (uiState.moonState.moonSceneDetected) FocusGreen else OpticalSilver
-                                    )
-                                    val modeDetail = if (uiState.superResConfig.aiSuperResEnabled && uiState.superResConfig.modelCompatible) {
-                                        "Computational + ONNX Neural"
-                                    } else {
-                                        "Computational Drizzle Only"
-                                    }
-                                    Text(
-                                        text = "$modeDetail · ${uiState.moonState.detectionReason.ifEmpty { "EV highlight protection ON" }}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = OpticalMuted
-                                    )
-                                }
-                            }
-                            Text(
-                                text = if (uiState.moonState.isStableForCapture) "STEADY" else "HOLD STILL",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (uiState.moonState.isStableForCapture) FocusGreen else LumoraAmberBright
-                            )
+                        if (showHist) {
+                            HistogramHudHost(viewModel = viewModel)
+                        } else {
+                            Box(modifier = Modifier.width(1.dp))
+                        }
+
+                        if (BuildConfig.DEBUG && settings.showDiagnosticsHud) {
+                            DiagnosticsOverlayHost(viewModel = viewModel)
                         }
                     }
+                }
+
+                if (uiState.cameraMode == CameraMode.MOON) {
+                    MoonStatusBannerHost(
+                        viewModel = viewModel,
+                        superResConfig = uiState.superResConfig
+                    )
                 }
 
                 if (uiState.videoControls.isRecording) {
@@ -513,7 +420,7 @@ fun CameraHomeScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.40f))
+                        .background(Color.Black.copy(alpha = 0.42f))
                         .clickable { viewModel.cancelCountdown() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -521,7 +428,7 @@ fun CameraHomeScreen(
                         Text(
                             text = "${uiState.countdownRemainingSec}",
                             style = MaterialTheme.typography.displaySmall.copy(
-                                fontSize = androidx.compose.ui.unit.TextUnit(74f, androidx.compose.ui.unit.TextUnitType.Sp)
+                                fontSize = TextUnit(74f, TextUnitType.Sp)
                             ),
                             color = LumoraAmberBright
                         )
@@ -543,16 +450,16 @@ fun CameraHomeScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.White.copy(alpha = 0.25f))
+                        .background(Color.White.copy(alpha = 0.22f))
                 )
             }
 
-            // 3. FLOATING SLIDING PANELS (SUPER-RES / PRO / COLOR / VIDEO)
+            // 3. FLOATING STUDIO DRAWERS (Pro · Color · Super-Res · Video)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 222.dp)
+                    .padding(bottom = 216.dp)
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -571,7 +478,8 @@ fun CameraHomeScreen(
                                     color = OpticalCyan
                                 )
                                 Text(
-                                    text = uiState.burstProgressText ?: "Processing full-res ${uiState.activeGradeParams.name}...",
+                                    text = uiState.burstProgressText
+                                        ?: "Saving ${uiState.activeGradeParams.name}...",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = OpticalSilver
                                 )
@@ -622,11 +530,12 @@ fun CameraHomeScreen(
                         enter = slideInVertically { it / 2 } + fadeIn(),
                         exit = slideOutVertically { it / 2 } + fadeOut()
                     ) {
+                        val moonState by viewModel.moonDetectionState.collectAsStateWithLifecycle()
                         SuperResPanel(
                             config = uiState.superResConfig,
                             ramTier = uiState.capabilities.ramTier,
                             isMoonMode = uiState.cameraMode == CameraMode.MOON,
-                            moonState = uiState.moonState,
+                            moonState = moonState,
                             onToggleAiSuperRes = viewModel::toggleAiSuperRes,
                             onSelectScale = viewModel::setSuperResScale,
                             onMoonBurstChange = viewModel::updateMoonBurstFrames,
@@ -662,12 +571,23 @@ fun CameraHomeScreen(
                         ProControlsDrawer(
                             proState = uiState.proControls,
                             sensor = activeSensor,
+                            aspectRatio = uiState.aspectRatio,
+                            gridMode = uiState.gridMode,
+                            capturePriority = settings.capturePriority,
+                            onCycleAspectRatio = { viewModel.cycleAspectRatio(lifecycleOwner, previewView) },
+                            onCycleGridMode = viewModel::cycleGridMode,
+                            onSelectCapturePriority = { p ->
+                                viewModel.setCapturePriority(p, lifecycleOwner, previewView)
+                            },
                             onUpdatePro = viewModel::updateProControls,
+                            onSyncAnalysisBinding = {
+                                viewModel.syncAnalysisBindingIfNeeded(lifecycleOwner, previewView)
+                            },
                             onClose = viewModel::toggleProDrawer
                         )
                     }
 
-                    if (uiState.cameraMode == CameraMode.VIDEO && !uiState.showProfileDrawer) {
+                    if (uiState.cameraMode == CameraMode.VIDEO && !uiState.showProfileDrawer && !uiState.showProDrawer) {
                         VideoControlsStrip(
                             videoState = uiState.videoControls,
                             supportsStabilization = activeSensor?.supportsVideoStabilization == true,
@@ -691,144 +611,58 @@ fun CameraHomeScreen(
                 }
             }
 
-            // 4. FLAGSHIP BOTTOM CAMERA DOCK
+            // 4. FLAGSHIP BOTTOM CAMERA DOCK (Swipe-up opens Studio / Pro Controls)
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Continuous Zoom Slider (revealed when tapping active zoom badge)
-                AnimatedVisibility(visible = showZoomSlider && telemetry.zoomMax > telemetry.zoomMin) {
-                    GlassPanel(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp),
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = String.format("%.1fx", uiState.zoomRatio),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = LumoraAmberBright
-                            )
-                            Slider(
-                                value = uiState.zoomRatio.coerceIn(telemetry.zoomMin, telemetry.zoomMax),
-                                onValueChange = viewModel::setZoomRatio,
-                                valueRange = telemetry.zoomMin..telemetry.zoomMax,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = LumoraAmberBright,
-                                    activeTrackColor = LumoraAmber,
-                                    inactiveTrackColor = CharcoalElevated
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = if (uiState.zoomKind == ZoomKind.OPTICAL) "OPT" else "DIG",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (uiState.zoomKind == ZoomKind.OPTICAL) LumoraAmberBright else OpticalCyan
-                            )
-                        }
-                    }
-                }
-
-                // Lens Pills + Quick Aspect/Grid/AI-SR Chips
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    GlassChipButton(
-                        label = if (uiState.superResConfig.aiSuperResEnabled) "AI SR ON" else "AI SR OFF",
-                        selected = uiState.superResConfig.aiSuperResEnabled,
-                        accentColor = OpticalCyan,
-                        onClick = viewModel::toggleSuperResDrawer,
-                        modifier = Modifier.testTag("ai_sr_quick_btn")
-                    )
-
-                    GlassPanel(shape = RoundedCornerShape(50)) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            uiState.lensOptions.forEach { lens ->
-                                val isSelected = kotlin.math.abs(uiState.zoomRatio - lens.zoomRatio) < 0.25f
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(CircleShape)
-                                        .background(if (isSelected) LumoraAmber.copy(alpha = 0.25f) else Color.Transparent)
-                                        .clickable {
-                                            if (isSelected) {
-                                                showZoomSlider = !showZoomSlider
-                                            } else {
-                                                viewModel.setZoomRatio(lens.zoomRatio)
-                                            }
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (isSelected) {
-                                            String.format("%.1fx", uiState.zoomRatio).replace(".0x", "x")
-                                        } else {
-                                            lens.label
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = when {
-                                            isSelected && uiState.zoomKind == ZoomKind.DIGITAL -> OpticalCyan
-                                            isSelected -> LumoraAmberBright
-                                            else -> OpticalMuted
-                                        }
-                                    )
-                                }
+                    .background(DockScrimColor)
+                    .pointerInput(hasAnyDrawerOpen) {
+                        detectVerticalDragGestures { _, dragAmount ->
+                            if (dragAmount < -22f && !hasAnyDrawerOpen) {
+                                viewModel.toggleProDrawer()
+                            } else if (dragAmount > 22f && hasAnyDrawerOpen) {
+                                viewModel.closeAllDrawers()
                             }
                         }
                     }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        GlassIconButton(
-                            icon = Icons.Rounded.AspectRatio,
-                            contentDescription = stringResource(R.string.cd_aspect_ratio),
-                            onClick = { viewModel.cycleAspectRatio(lifecycleOwner, previewView) },
-                            modifier = Modifier.testTag("aspect_toggle_btn")
-                        )
-                        GlassIconButton(
-                            icon = if (uiState.gridMode == GridOverlayMode.NONE) Icons.Rounded.GridOff else Icons.Rounded.GridOn,
-                            contentDescription = stringResource(R.string.cd_grid),
-                            active = uiState.gridMode != GridOverlayMode.NONE,
-                            onClick = { viewModel.cycleGridMode() },
-                            modifier = Modifier.testTag("grid_toggle_btn")
-                        )
-                    }
+                    .navigationBarsPadding()
+                    .padding(top = 6.dp, bottom = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AnimatedVisibility(visible = showZoomSlider) {
+                    DynamicZoomSliderHost(
+                        viewModel = viewModel,
+                        zoomRatio = uiState.zoomRatio,
+                        zoomKind = uiState.zoomKind
+                    )
                 }
 
-                // Mode Switcher Strip (AUTO · PRO · PORTRAIT · NIGHT · MOON · VIDEO)
+                // Hardware-Exposed Lens Selector Pills
+                LensPillBar(
+                    lensOptions = uiState.lensOptions,
+                    zoomRatio = uiState.zoomRatio,
+                    zoomKind = uiState.zoomKind,
+                    onTapSelected = { showZoomSlider = !showZoomSlider },
+                    onSelectLens = viewModel::setZoomRatio
+                )
+
+                // Clean Flagship Mode Strip: PHOTO · VIDEO · PORTRAIT · NIGHT · MOON
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CameraMode.entries.forEach { mode ->
+                    PRIMARY_CAMERA_MODES.forEach { mode ->
                         val selected = uiState.cameraMode == mode
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(50))
-                                .background(if (selected) LumoraAmber.copy(alpha = 0.14f) else Color.Transparent)
                                 .clickable { viewModel.setCameraMode(mode, lifecycleOwner, previewView) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .testTag("mode_${mode.name.lowercase()}"),
@@ -836,34 +670,35 @@ fun CameraHomeScreen(
                         ) {
                             Text(
                                 text = mode.label,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
                                 color = if (selected) LumoraAmberBright else OpticalMuted
                             )
                         }
                     }
                 }
 
-                // Primary Shutter Row
+                // Primary Shutter Dock: Gallery · Color · Shutter · Super-Res · Switch Camera
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = 22.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val latestPhoto = galleryItems.firstOrNull()
                     Surface(
                         onClick = onOpenGallery,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         color = CharcoalBase,
-                        border = BorderStroke(1.dp, GlassBorder),
+                        border = BorderStroke(1.2.dp, GlassBorder),
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(50.dp)
                             .testTag("gallery_thumb_btn")
                     ) {
-                        if (latestPhoto != null) {
+                        if (latestPhotoUri != null) {
                             AsyncImage(
-                                model = Uri.parse(latestPhoto.mediaStoreUri),
+                                model = latestPhotoUri,
                                 contentDescription = stringResource(R.string.cd_gallery),
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -874,7 +709,7 @@ fun CameraHomeScreen(
                                     imageVector = Icons.Rounded.PhotoLibrary,
                                     contentDescription = stringResource(R.string.cd_gallery),
                                     tint = OpticalSilver,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
@@ -896,7 +731,7 @@ fun CameraHomeScreen(
                         accentColor = when (uiState.cameraMode) {
                             CameraMode.NIGHT, CameraMode.MOON -> OpticalCyan
                             CameraMode.PORTRAIT -> LumoraAmberBright
-                            else -> OpticalSilver
+                            else -> Color.White
                         },
                         onClick = {
                             if (uiState.cameraMode == CameraMode.VIDEO) {
@@ -913,11 +748,11 @@ fun CameraHomeScreen(
                     )
 
                     GlassIconButton(
-                        icon = Icons.Rounded.Tune,
-                        contentDescription = "Open Pro controls",
-                        active = uiState.showProDrawer,
-                        onClick = viewModel::toggleProDrawer,
-                        modifier = Modifier.testTag("pro_drawer_btn")
+                        icon = Icons.Rounded.AutoAwesome,
+                        contentDescription = "Open Super Resolution studio",
+                        active = uiState.showSuperResDrawer || uiState.superResConfig.aiSuperResEnabled,
+                        onClick = viewModel::toggleSuperResDrawer,
+                        modifier = Modifier.testTag("ai_sr_quick_btn")
                     )
 
                     GlassIconButton(
@@ -928,6 +763,203 @@ fun CameraHomeScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LensPillBar(
+    lensOptions: List<LensOption>,
+    zoomRatio: Float,
+    zoomKind: ZoomKind,
+    onTapSelected: () -> Unit,
+    onSelectLens: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x88101319))
+            .border(0.75.dp, GlassBorder, RoundedCornerShape(50))
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        lensOptions.forEach { lens ->
+            val isSelected = abs(zoomRatio - lens.zoomRatio) < 0.25f ||
+                (lensOptions.size == 1 && zoomRatio >= lens.zoomRatio)
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .background(if (isSelected) Color(0x38F5B841) else Color.Transparent)
+                    .clickable {
+                        if (isSelected) onTapSelected() else onSelectLens(lens.zoomRatio)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isSelected) {
+                        String.format("%.1fx", zoomRatio).replace(".0x", "x")
+                    } else {
+                        lens.label
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = when {
+                        isSelected && zoomKind == ZoomKind.DIGITAL -> OpticalCyan
+                        isSelected -> LumoraAmberBright
+                        else -> OpticalMuted
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DynamicZoomSliderHost(
+    viewModel: CameraViewModel,
+    zoomRatio: Float,
+    zoomKind: ZoomKind
+) {
+    val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
+    if (telemetry.zoomMax <= telemetry.zoomMin) return
+    GlassPanel(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+        shape = RoundedCornerShape(50)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = String.format("%.1fx", zoomRatio),
+                style = MaterialTheme.typography.labelMedium,
+                color = LumoraAmberBright
+            )
+            Slider(
+                value = zoomRatio.coerceIn(telemetry.zoomMin, telemetry.zoomMax),
+                onValueChange = viewModel::setZoomRatio,
+                valueRange = telemetry.zoomMin..telemetry.zoomMax,
+                colors = SliderDefaults.colors(
+                    thumbColor = LumoraAmberBright,
+                    activeTrackColor = LumoraAmber,
+                    inactiveTrackColor = CharcoalElevated
+                ),
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (zoomKind == ZoomKind.OPTICAL) "OPT" else "DIG",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (zoomKind == ZoomKind.OPTICAL) LumoraAmberBright else OpticalCyan
+            )
+        }
+    }
+}
+
+@Composable
+private fun PeakingOverlayHost(viewModel: CameraViewModel) {
+    val bitmap by viewModel.focusPeakingOverlay.collectAsStateWithLifecycle()
+    FocusPeakingOverlayView(bitmap = bitmap)
+}
+
+@Composable
+private fun FocusReticleHost(
+    viewModel: CameraViewModel,
+    tapOffset: Offset?,
+    visible: Boolean,
+    manualAfLocked: Boolean
+) {
+    val focusStatus by viewModel.focusStatus.collectAsStateWithLifecycle()
+    FocusReticleOverlay(
+        tapOffset = tapOffset,
+        visible = visible,
+        locked = focusStatus == FocusStatus.LOCKED || manualAfLocked
+    )
+}
+
+@Composable
+private fun LevelIndicatorHost(
+    viewModel: CameraViewModel,
+    modifier: Modifier = Modifier
+) {
+    val level by viewModel.levelReading.collectAsStateWithLifecycle()
+    OpticalLevelIndicator(level = level, modifier = modifier)
+}
+
+@Composable
+private fun HistogramHudHost(viewModel: CameraViewModel) {
+    val stats by viewModel.liveStatsFlow.collectAsStateWithLifecycle()
+    LiveHistogramCard(stats = stats)
+}
+
+@Composable
+private fun DiagnosticsOverlayHost(viewModel: CameraViewModel) {
+    val snapshot by viewModel.diagnosticsFlow.collectAsStateWithLifecycle()
+    DebugDiagnosticsOverlay(
+        enabled = true,
+        snapshot = snapshot,
+        onFrameMetricsSample = viewModel::reportUiFrameMetrics
+    )
+}
+
+@Composable
+private fun MoonStatusBannerHost(
+    viewModel: CameraViewModel,
+    superResConfig: SuperResConfig
+) {
+    val moonState by viewModel.moonDetectionState.collectAsStateWithLifecycle()
+    GlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.NightsStay,
+                    contentDescription = null,
+                    tint = LumoraAmberBright,
+                    modifier = Modifier.size(16.dp)
+                )
+                Column {
+                    Text(
+                        text = if (moonState.moonSceneDetected) {
+                            "LUNAR DISC LOCKED (${(moonState.moonConfidence * 100).toInt()}%)"
+                        } else {
+                            "MOON MODE · ${moonState.burstFrames}-FRAME ALIGNMENT"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (moonState.moonSceneDetected) FocusGreen else OpticalSilver
+                    )
+                    val modeDetail = if (superResConfig.aiSuperResEnabled && superResConfig.modelCompatible) {
+                        "Computational + ONNX Neural"
+                    } else {
+                        "Computational Drizzle"
+                    }
+                    Text(
+                        text = "$modeDetail · ${moonState.detectionReason.ifEmpty { "Highlight protection ON" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OpticalMuted
+                    )
+                }
+            }
+            Text(
+                text = if (moonState.isStableForCapture) "STEADY" else "HOLD STILL",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (moonState.isStableForCapture) FocusGreen else LumoraAmberBright
+            )
         }
     }
 }
@@ -1009,16 +1041,5 @@ private fun CameraPermissionGate(
                 }
             }
         }
-    }
-}
-
-private fun formatShutterNs(ns: Long): String {
-    if (ns <= 0L) return "AUTO"
-    val sec = ns / 1_000_000_000.0
-    return if (sec >= 0.5) {
-        String.format("%.1fs", sec)
-    } else {
-        val denom = (1.0 / sec).toInt().coerceAtLeast(1)
-        "1/${denom}s"
     }
 }

@@ -11,6 +11,7 @@ import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.FloatBuffer
@@ -60,6 +61,9 @@ class OnnxSuperResInference(
         File(context.filesDir, "sr_models").apply { mkdirs() }
     }
 
+    private val metadataFile: File
+        get() = File(modelsDir, "lumora_sr_model.meta.json")
+
     @Volatile
     private var cachedValidation: OnnxModelValidation? = null
 
@@ -72,6 +76,11 @@ class OnnxSuperResInference(
 
     fun getInstalledModelName(): String? = getInstalledModelFile()?.name
 
+    /**
+     * Returns ONNX model status without initializing [OrtEnvironment] at startup.
+     * Reads cached memory or metadata sidecar generated on model import/validation;
+     * falls back to live ORT inspection only if an `.onnx` file exists with no matching sidecar.
+     */
     fun getValidationStatus(): OnnxModelValidation {
         val file = getInstalledModelFile() ?: return OnnxModelValidation(
             isInstalled = false,
@@ -79,7 +88,14 @@ class OnnxSuperResInference(
             statusMessage = "AI model not installed"
         )
         cachedValidation?.takeIf { it.modelName == file.name }?.let { return it }
-        return validateModelFile(file).also { cachedValidation = it }
+        readSidecarValidation(file)?.let {
+            cachedValidation = it
+            return it
+        }
+        return validateModelFile(file).also {
+            cachedValidation = it
+            writeSidecarValidation(file, it)
+        }
     }
 
     suspend fun importOnnxModel(uri: Uri): Result<OnnxModelValidation> = withContext(Dispatchers.IO) {
@@ -105,13 +121,59 @@ class OnnxSuperResInference(
             }
             val finalVal = validation.copy(modelName = dest.name)
             cachedValidation = finalVal
+            writeSidecarValidation(dest, finalVal)
             finalVal
         }
     }
 
     fun removeInstalledModel() {
         cachedValidation = null
+        if (metadataFile.exists()) metadataFile.delete()
         modelsDir.listFiles()?.forEach { it.delete() }
+    }
+
+    private fun readSidecarValidation(modelFile: File): OnnxModelValidation? {
+        if (!metadataFile.exists()) return null
+        return runCatching {
+            val json = JSONObject(metadataFile.readText())
+            if (json.optString("modelName") != modelFile.name) return@runCatching null
+            if (json.optLong("fileLength", -1L) != modelFile.length()) return@runCatching null
+            if (json.optLong("lastModified", -1L) != modelFile.lastModified()) return@runCatching null
+            OnnxModelValidation(
+                isInstalled = json.optBoolean("isInstalled", true),
+                isCompatible = json.optBoolean("isCompatible", false),
+                statusMessage = json.optString("statusMessage", "Verified ONNX model"),
+                modelName = json.optString("modelName", modelFile.name),
+                inputShapeLabel = json.optString("inputShapeLabel").takeIf { it.isNotEmpty() },
+                tensorDataType = json.optString("tensorDataType").takeIf { it.isNotEmpty() },
+                colorFormat = json.optString("colorFormat", "RGB NCHW float32 [0..1]"),
+                normalizationVerified = json.optBoolean("normalizationVerified", false),
+                outputShapeLabel = json.optString("outputShapeLabel").takeIf { it.isNotEmpty() },
+                upscaleFactor = json.optInt("upscaleFactor", 0),
+                supportedTileSize = json.optInt("supportedTileSize", 128)
+            )
+        }.getOrNull()
+    }
+
+    private fun writeSidecarValidation(modelFile: File, v: OnnxModelValidation) {
+        runCatching {
+            val json = JSONObject().apply {
+                put("fileLength", modelFile.length())
+                put("lastModified", modelFile.lastModified())
+                put("isInstalled", v.isInstalled)
+                put("isCompatible", v.isCompatible)
+                put("statusMessage", v.statusMessage)
+                put("modelName", v.modelName ?: modelFile.name)
+                put("inputShapeLabel", v.inputShapeLabel ?: "")
+                put("tensorDataType", v.tensorDataType ?: "")
+                put("colorFormat", v.colorFormat)
+                put("normalizationVerified", v.normalizationVerified)
+                put("outputShapeLabel", v.outputShapeLabel ?: "")
+                put("upscaleFactor", v.upscaleFactor)
+                put("supportedTileSize", v.supportedTileSize)
+            }
+            metadataFile.writeText(json.toString())
+        }
     }
 
     fun validateModelFile(modelFile: File): OnnxModelValidation {

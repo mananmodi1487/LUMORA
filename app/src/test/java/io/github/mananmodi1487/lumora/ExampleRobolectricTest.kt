@@ -9,14 +9,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import io.github.mananmodi1487.lumora.camera.DeviceCapabilityManager
+import io.github.mananmodi1487.lumora.data.LumoraSettings
 import io.github.mananmodi1487.lumora.data.ProfileSerialization
 import io.github.mananmodi1487.lumora.domain.model.CameraSensorCapability
+import io.github.mananmodi1487.lumora.domain.model.CapturePriority
 import io.github.mananmodi1487.lumora.domain.model.ColorGradeParams
 import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
 import io.github.mananmodi1487.lumora.domain.model.CurvePoint
 import io.github.mananmodi1487.lumora.domain.model.DeviceRamTier
 import io.github.mananmodi1487.lumora.domain.model.HslAdjustment
 import io.github.mananmodi1487.lumora.domain.model.HslChannel
+import io.github.mananmodi1487.lumora.domain.model.ImageStats
 import io.github.mananmodi1487.lumora.domain.model.RgbCurves
 import io.github.mananmodi1487.lumora.domain.model.ZoomKind
 import io.github.mananmodi1487.lumora.processing.BitmapProcessingHelper
@@ -87,9 +90,49 @@ class ExampleRobolectricTest {
         )
 
         val options = manager.buildLensOptions(singleSensor, 1.0f, 5.0f)
+        // Single physical lens must NOT invent synthetic 2x/5x digital lens pills
+        assertEquals(1, options.size)
+        assertEquals("1x", options[0].label)
         assertEquals(ZoomKind.OPTICAL, manager.classifyZoom(1.0f, options))
         assertEquals(ZoomKind.DIGITAL, manager.classifyZoom(2.0f, options))
         assertEquals(ZoomKind.DIGITAL, manager.classifyZoom(3.5f, options))
+
+        // Multi-lens sensor exposes hardware optical ratios accurately
+        val multiSensor = singleSensor.copy(
+            supportsLogicalMultiCamera = true,
+            physicalCameraIds = listOf("2", "3", "4"),
+            physicalFocalLengthsMm = listOf(2.2f, 4.7f, 14.1f),
+            minZoomRatio = 0.5f,
+            maxZoomRatio = 10.0f
+        )
+        val multiOptions = manager.buildLensOptions(multiSensor, 0.5f, 10.0f)
+        assertTrue(multiOptions.any { it.zoomRatio < 0.7f })
+        assertTrue(multiOptions.any { it.zoomRatio == 1.0f })
+        assertTrue(multiOptions.any { it.zoomRatio >= 2.8f })
+    }
+
+    @Test
+    fun `v03 defaults favor capture speed and moon scratch detector stays deterministic`() {
+        val defaults = LumoraSettings()
+        assertEquals(CapturePriority.SPEED, defaults.capturePriority)
+        assertEquals(95, CapturePriority.SPEED.defaultJpegQuality)
+        assertFalse(defaults.showDiagnosticsHud)
+
+        val engine = MultiFrameSuperResEngine()
+        val w = 32
+        val h = 32
+        val frame = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            val dx = x - 16
+            val dy = y - 16
+            if (dx * dx + dy * dy <= 16) 0xFFFFFFFF.toInt() else 0xFF040508.toInt()
+        }
+        val stats = ImageStats(meanLuma = 0.08f, shadowRatio = 0.90f, highlightRatio = 0.04f)
+        val r1 = engine.detectMoonSceneCandidate(frame, w, h, stats)
+        val r2 = engine.detectMoonSceneCandidate(frame, w, h, stats)
+        assertTrue(r1.isMoonCandidate)
+        assertEquals(r1, r2)
     }
 
     @Test

@@ -1,11 +1,14 @@
 package io.github.mananmodi1487.lumora.domain.model
 
+import androidx.compose.runtime.Immutable
+
 enum class DeviceRamTier(val label: String, val supports4xSuperRes: Boolean, val supportsNeuralSr: Boolean) {
     LOW("Low RAM (< 3 GB)", supports4xSuperRes = false, supportsNeuralSr = false),
     STANDARD("Standard RAM (3–5.5 GB)", supports4xSuperRes = false, supportsNeuralSr = true),
     HIGH("High RAM (6+ GB)", supports4xSuperRes = true, supportsNeuralSr = true)
 }
 
+@Immutable
 data class CameraSensorCapability(
     val cameraId: String,
     val lensFacing: Int,
@@ -52,6 +55,7 @@ data class CameraSensorCapability(
         }
 }
 
+@Immutable
 data class DeviceCameraCapabilities(
     val sensors: List<CameraSensorCapability> = emptyList(),
     val backCamera: CameraSensorCapability? = null,

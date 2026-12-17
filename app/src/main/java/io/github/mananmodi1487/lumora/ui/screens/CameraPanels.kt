@@ -52,10 +52,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.mananmodi1487.lumora.domain.model.AspectRatioMode
 import io.github.mananmodi1487.lumora.domain.model.CameraSensorCapability
+import io.github.mananmodi1487.lumora.domain.model.CapturePriority
 import io.github.mananmodi1487.lumora.domain.model.ColorGradeParams
 import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
 import io.github.mananmodi1487.lumora.domain.model.DeviceRamTier
+import io.github.mananmodi1487.lumora.domain.model.GridOverlayMode
 import io.github.mananmodi1487.lumora.domain.model.MoonModeState
 import io.github.mananmodi1487.lumora.domain.model.ProControlsState
 import io.github.mananmodi1487.lumora.domain.model.SuperResConfig
@@ -473,7 +476,14 @@ private fun ProfilePillCard(
 fun ProControlsDrawer(
     proState: ProControlsState,
     sensor: CameraSensorCapability?,
+    aspectRatio: AspectRatioMode,
+    gridMode: GridOverlayMode,
+    capturePriority: CapturePriority,
+    onCycleAspectRatio: () -> Unit,
+    onCycleGridMode: () -> Unit,
+    onSelectCapturePriority: (CapturePriority) -> Unit,
     onUpdatePro: ((ProControlsState) -> ProControlsState) -> Unit,
+    onSyncAnalysisBinding: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -495,7 +505,7 @@ fun ProControlsDrawer(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
-            .heightIn(max = 360.dp),
+            .heightIn(max = 390.dp),
         strong = true
     ) {
         Column(
@@ -519,11 +529,20 @@ fun ProControlsDrawer(
                         tint = LumoraAmberBright,
                         modifier = Modifier.size(18.dp)
                     )
-                    Text(
-                        text = "PRO HARDWARE CONTROLS",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = OpticalSilver
-                    )
+                    Column {
+                        Text(
+                            text = "PRO STUDIO & CAPTURE CONTROLS",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = OpticalSilver
+                        )
+                        val rawTag = if (sensor?.supportsRawDng == true) "RAW DNG Capable" else "JPEG Sensor Output"
+                        val oisTag = if (sensor?.supportsOis == true) "OIS Active" else "No OIS"
+                        Text(
+                            text = "$rawTag · $oisTag",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OpticalMuted
+                        )
+                    }
                 }
                 IconButton(onClick = onClose) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close Pro panel", tint = OpticalMuted)
@@ -544,6 +563,47 @@ fun ProControlsDrawer(
                         modifier = Modifier.padding(10.dp)
                     )
                 }
+            }
+
+            // Capture Speed vs Pro Quality + Frame Aspect + Grid + HDR
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GlassChipButton(
+                    label = "SPEED",
+                    selected = capturePriority == CapturePriority.SPEED,
+                    accentColor = OpticalCyan,
+                    onClick = { onSelectCapturePriority(CapturePriority.SPEED) },
+                    modifier = Modifier.testTag("capture_priority_speed_chip")
+                )
+                GlassChipButton(
+                    label = "PRO QUALITY",
+                    selected = capturePriority == CapturePriority.PRO_QUALITY,
+                    accentColor = LumoraAmberBright,
+                    onClick = { onSelectCapturePriority(CapturePriority.PRO_QUALITY) },
+                    modifier = Modifier.testTag("capture_priority_pro_chip")
+                )
+                GlassChipButton(
+                    label = aspectRatio.label,
+                    selected = aspectRatio != AspectRatioMode.RATIO_4_3,
+                    onClick = onCycleAspectRatio,
+                    modifier = Modifier.testTag("aspect_toggle_btn")
+                )
+                GlassChipButton(
+                    label = "GRID: ${gridMode.label}",
+                    selected = gridMode != GridOverlayMode.NONE,
+                    onClick = onCycleGridMode,
+                    modifier = Modifier.testTag("grid_toggle_btn")
+                )
+                GlassChipButton(
+                    label = if (proState.hdrModeEnabled) "HDR ON" else "HDR OFF",
+                    selected = proState.hdrModeEnabled,
+                    onClick = { onUpdatePro { it.copy(hdrModeEnabled = !it.hdrModeEnabled) } },
+                    modifier = Modifier.testTag("hdr_toggle_btn")
+                )
             }
 
             Row(
@@ -593,13 +653,19 @@ fun ProControlsDrawer(
                     label = "HISTOGRAM",
                     selected = proState.showHistogram,
                     accentColor = OpticalCyan,
-                    onClick = { onUpdatePro { it.copy(showHistogram = !it.showHistogram) } }
+                    onClick = {
+                        onUpdatePro { it.copy(showHistogram = !it.showHistogram) }
+                        onSyncAnalysisBinding()
+                    }
                 )
                 GlassChipButton(
                     label = "PEAKING",
                     selected = proState.focusPeakingEnabled,
                     accentColor = OpticalCyan,
-                    onClick = { onUpdatePro { it.copy(focusPeakingEnabled = !it.focusPeakingEnabled) } }
+                    onClick = {
+                        onUpdatePro { it.copy(focusPeakingEnabled = !it.focusPeakingEnabled) }
+                        onSyncAnalysisBinding()
+                    }
                 )
                 GlassChipButton(
                     label = "LEVEL",

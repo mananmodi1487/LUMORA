@@ -3,7 +3,6 @@ package io.github.mananmodi1487.lumora.processing
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.Matrix
 import androidx.camera.core.ImageProxy
 import io.github.mananmodi1487.lumora.domain.model.ColorGradeParams
 import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
@@ -16,7 +15,7 @@ import kotlin.math.roundToInt
 /**
  * Lightweight, allocation-conscious frame analyzer for CameraX ImageAnalysis.
  * Computes real-time RGB/Luma histograms, scene stats, Moon scene candidate score,
- * and optional Focus Peaking edges without modifying or blurring the PreviewView surface.
+ * and optional Focus Peaking edges using fixed reusable buffers (zero per-frame Bitmap/Matrix copies).
  */
 class LiveFrameAnalyzer(
     private val engine: LumoraProcessingEngine,
@@ -24,12 +23,13 @@ class LiveFrameAnalyzer(
 ) {
     private var reusableSamplePixels = IntArray(0)
     private var focusPeakingBitmap: Bitmap? = null
-    private var rotatedPeakingBitmap: Bitmap? = null
     private var focusPeakingPixels = IntArray(0)
+    private var rotatedPeakingPixels = IntArray(0)
 
     fun analyzeImageProxy(
         image: ImageProxy,
-        computeFocusPeaking: Boolean,
+        computeStats: Boolean = true,
+        computeFocusPeaking: Boolean = false,
         detectMoonScene: Boolean = false
     ): LiveAnalysisOutput {
         val startNs = System.nanoTime()
@@ -37,7 +37,7 @@ class LiveFrameAnalyzer(
         val height = image.height
         val planes = image.planes
         if (planes.isEmpty() || width <= 0 || height <= 0) {
-            return LiveAnalysisOutput(ImageStats(), null, MoonDetectionResult(false, 0f), 0L)
+            return LiveAnalysisOutput(null, null, null, 0L)
         }
 
         val yPlane = planes[0]
@@ -53,7 +53,8 @@ class LiveFrameAnalyzer(
             reusableSamplePixels = IntArray(total)
         }
 
-        val hasChroma = planes.size >= 3
+        val needChroma = computeStats || detectMoonScene
+        val hasChroma = needChroma && planes.size >= 3
         val uBuffer = if (hasChroma) planes[1].buffer else null
         val vBuffer = if (hasChroma) planes[2].buffer else null
         val uvRowStride = if (hasChroma) planes[1].rowStride else 0
@@ -63,20 +64,21 @@ class LiveFrameAnalyzer(
         for (sy in 0 until outH) {
             val py = (sy * stride).coerceAtMost(height - 1)
             val yBase = py * yRowStride
-            val uvBase = (py / 2) * uvRowStride
+            val uvBase = (py ushr 1) * uvRowStride
 
             for (sx in 0 until outW) {
                 val px = (sx * stride).coerceAtMost(width - 1)
-                val yVal = (yBuffer.get(yBase + px).toInt() and 0xFF)
+                val yVal = yBuffer.get(yBase + px).toInt() and 0xFF
 
                 if (hasChroma && uBuffer != null && vBuffer != null) {
-                    val uvOffset = uvBase + (px / 2) * uvPixelStride
+                    val uvOffset = uvBase + (px ushr 1) * uvPixelStride
                     val uVal = (uBuffer.get(uvOffset.coerceAtMost(uBuffer.limit() - 1)).toInt() and 0xFF) - 128
                     val vVal = (vBuffer.get(uvOffset.coerceAtMost(vBuffer.limit() - 1)).toInt() and 0xFF) - 128
 
-                    val r = (yVal + (1.370705f * vVal)).roundToInt().coerceIn(0, 255)
-                    val g = (yVal - (0.337633f * uVal) - (0.698001f * vVal)).roundToInt().coerceIn(0, 255)
-                    val b = (yVal + (1.732446f * uVal)).roundToInt().coerceIn(0, 255)
+                    // Fixed-point BT.601 YUV -> RGB (avoids float math per pixel)
+                    val r = (yVal + ((1403 * vVal) shr 10)).coerceIn(0, 255)
+                    val g = (yVal - ((346 * uVal + 715 * vVal) shr 10)).coerceIn(0, 255)
+                    val b = (yVal + ((1774 * uVal) shr 10)).coerceIn(0, 255)
                     reusableSamplePixels[idx++] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
                 } else {
                     reusableSamplePixels[idx++] = (0xFF shl 24) or (yVal shl 16) or (yVal shl 8) or yVal
@@ -84,11 +86,16 @@ class LiveFrameAnalyzer(
             }
         }
 
-        val stats = engine.analyzeImageStats(reusableSamplePixels, outW, outH)
-        val moonResult = if (detectMoonScene) {
+        val stats = if (computeStats || detectMoonScene) {
+            engine.analyzeImageStats(reusableSamplePixels, outW, outH)
+        } else {
+            null
+        }
+
+        val moonResult = if (detectMoonScene && stats != null) {
             multiFrameEngine.detectMoonSceneCandidate(reusableSamplePixels, outW, outH, stats)
         } else {
-            MoonDetectionResult(false, 0f)
+            null
         }
 
         val peaking = if (computeFocusPeaking) {
@@ -134,27 +141,58 @@ class LiveFrameAnalyzer(
             }
         }
 
-        val bmp = focusPeakingBitmap?.takeIf { !it.isRecycled && it.width == w && it.height == h }
-            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+        val normRot = ((rotationDegrees % 360) + 360) % 360
+        val outW = if (normRot == 90 || normRot == 270) h else w
+        val outH = if (normRot == 90 || normRot == 270) w else h
+
+        val finalPixels = if (normRot == 0) {
+            focusPeakingPixels
+        } else {
+            if (rotatedPeakingPixels.size != size) {
+                rotatedPeakingPixels = IntArray(size)
+            }
+            when (normRot) {
+                90 -> {
+                    for (y in 0 until h) {
+                        val srcRow = y * w
+                        val dstX = h - 1 - y
+                        for (x in 0 until w) {
+                            rotatedPeakingPixels[x * outW + dstX] = focusPeakingPixels[srcRow + x]
+                        }
+                    }
+                }
+                180 -> {
+                    for (i in 0 until size) {
+                        rotatedPeakingPixels[size - 1 - i] = focusPeakingPixels[i]
+                    }
+                }
+                270 -> {
+                    for (y in 0 until h) {
+                        val srcRow = y * w
+                        for (x in 0 until w) {
+                            val dstY = w - 1 - x
+                            rotatedPeakingPixels[dstY * outW + y] = focusPeakingPixels[srcRow + x]
+                        }
+                    }
+                }
+            }
+            rotatedPeakingPixels
+        }
+
+        val bmp = focusPeakingBitmap?.takeIf { !it.isRecycled && it.width == outW && it.height == outH }
+            ?: Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888).also {
                 focusPeakingBitmap?.recycle()
                 focusPeakingBitmap = it
             }
-        bmp.setPixels(focusPeakingPixels, 0, w, 0, 0, w, h)
-
-        if (rotationDegrees == 0) return bmp
-
-        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-        val nextRotated = Bitmap.createBitmap(bmp, 0, 0, w, h, matrix, false)
-        rotatedPeakingBitmap?.let { prev -> if (prev !== nextRotated && !prev.isRecycled) prev.recycle() }
-        rotatedPeakingBitmap = nextRotated
-        return nextRotated
+        bmp.setPixels(finalPixels, 0, outW, 0, 0, outW, outH)
+        return bmp
     }
 }
 
 data class LiveAnalysisOutput(
-    val stats: ImageStats,
+    val stats: ImageStats?,
     val focusPeakingBitmap: Bitmap?,
-    val moonDetection: MoonDetectionResult = MoonDetectionResult(false, 0f),
+    val moonDetection: MoonDetectionResult? = null,
     val analysisDurationMs: Long = 0L
 )
 

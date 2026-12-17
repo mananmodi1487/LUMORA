@@ -1,5 +1,7 @@
 package io.github.mananmodi1487.lumora.domain.model
 
+import androidx.compose.runtime.Immutable
+
 enum class ColorProfileType(val displayName: String, val shortCode: String, val description: String) {
     ADAPTIVE_NATURAL(
         displayName = "Adaptive Natural",
@@ -39,17 +41,20 @@ enum class HslChannel(val label: String, val centerHueDeg: Float) {
     MAGENTA("Magenta", 325f)
 }
 
+@Immutable
 data class HslAdjustment(
     val hueShift: Float = 0f,     // -30f .. +30f degrees
     val saturation: Float = 0f,   // -1f .. +1f
     val luminance: Float = 0f     // -1f .. +1f
 )
 
+@Immutable
 data class CurvePoint(
     val x: Float, // 0f .. 1f
     val y: Float  // 0f .. 1f
 )
 
+@Immutable
 data class RgbCurves(
     val master: List<CurvePoint> = defaultCurve(),
     val red: List<CurvePoint> = defaultCurve(),
@@ -67,6 +72,7 @@ data class RgbCurves(
     }
 }
 
+@Immutable
 data class ColorGradeParams(
     val profileId: String = "preset_adaptive_natural",
     val name: String = "Adaptive Natural",
@@ -165,6 +171,7 @@ data class ColorGradeParams(
     }
 }
 
+@Immutable
 data class ImageStats(
     val meanLuma: Float = 0.5f,
     val shadowRatio: Float = 0f,

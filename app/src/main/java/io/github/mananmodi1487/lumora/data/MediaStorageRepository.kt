@@ -71,7 +71,8 @@ class MediaStorageRepository(
         liveShutterNs: Long?,
         focalLengthMm: Float?,
         zoomUsed: Float = 1f,
-        isDigitalZoom: Boolean = false
+        isDigitalZoom: Boolean = false,
+        jpegQualityOverride: Int? = null
     ): CapturedPhotoItem = withContext(Dispatchers.Default) {
         val id = UUID.randomUUID().toString()
         val timestamp = System.currentTimeMillis()
@@ -102,7 +103,8 @@ class MediaStorageRepository(
             BitmapProcessingHelper.processBitmap(orientedOriginal, effectiveParams, engine)
         }
 
-        val uri = saveBitmapToMediaStore(gradedBitmap, displayName, exportQuality.jpegQuality)
+        val targetQuality = jpegQualityOverride ?: exportQuality.jpegQuality
+        val uri = saveBitmapToMediaStore(gradedBitmap, displayName, targetQuality)
         val w = gradedBitmap.width
         val h = gradedBitmap.height
         if (gradedBitmap !== orientedOriginal) gradedBitmap.recycle()
@@ -156,7 +158,8 @@ class MediaStorageRepository(
         liveShutterNs: Long?,
         focalLengthMm: Float?,
         zoomUsed: Float,
-        isDigitalZoom: Boolean
+        isDigitalZoom: Boolean,
+        jpegQualityOverride: Int? = null
     ): CapturedPhotoItem = withContext(Dispatchers.Default) {
         require(frames.isNotEmpty()) { "Burst frames cannot be empty" }
         coroutineContext.ensureActive()
@@ -215,7 +218,8 @@ class MediaStorageRepository(
             BitmapProcessingHelper.processBitmap(superResBitmap, effectiveParams, engine)
         }
 
-        val uri = saveBitmapToMediaStore(finalBitmap, displayName, exportQuality.jpegQuality)
+        val targetQuality = jpegQualityOverride ?: exportQuality.jpegQuality
+        val uri = saveBitmapToMediaStore(finalBitmap, displayName, targetQuality)
         val outW = finalBitmap.width
         val outH = finalBitmap.height
         if (finalBitmap !== superResBitmap && !finalBitmap.isRecycled) finalBitmap.recycle()

@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -176,6 +177,7 @@ fun LiveHistogramCard(
                     color = if (clipWarning) LumoraAmberBright else OpticalCyan
                 )
             }
+            val reusablePath = remember { Path() }
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -195,17 +197,16 @@ fun LiveHistogramCard(
                 ).toFloat()
 
                 fun drawChannel(hist: IntArray, color: Color) {
-                    val path = Path().apply {
-                        moveTo(0f, size.height)
-                        for (i in hist.indices) {
-                            val x = (i.toFloat() / (bins - 1)) * size.width
-                            val normY = (hist[i] / maxPeak).coerceIn(0f, 1f)
-                            lineTo(x, size.height * (1f - normY))
-                        }
-                        lineTo(size.width, size.height)
-                        close()
+                    reusablePath.reset()
+                    reusablePath.moveTo(0f, size.height)
+                    for (i in hist.indices) {
+                        val x = (i.toFloat() / (bins - 1)) * size.width
+                        val normY = (hist[i] / maxPeak).coerceIn(0f, 1f)
+                        reusablePath.lineTo(x, size.height * (1f - normY))
                     }
-                    drawPath(path = path, color = color)
+                    reusablePath.lineTo(size.width, size.height)
+                    reusablePath.close()
+                    drawPath(path = reusablePath, color = color)
                 }
 
                 drawChannel(stats.histogramR, Color(0x55FF453A))
@@ -284,6 +285,8 @@ fun InteractiveCurveEditor(
     onPointsChanged: (List<CurvePoint>) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val histPath = remember { Path() }
+    val curvePath = remember { Path() }
     GlassPanel(
         modifier = modifier
             .fillMaxWidth()
@@ -342,23 +345,22 @@ fun InteractiveCurveEditor(
             // Histogram backdrop
             if (histogramLuma.isNotEmpty()) {
                 val maxH = max(1, histogramLuma.maxOrNull() ?: 1).toFloat()
-                val histPath = Path().apply {
-                    moveTo(0f, size.height)
-                    for (i in histogramLuma.indices) {
-                        val x = (i.toFloat() / (histogramLuma.size - 1)) * size.width
-                        val y = size.height * (1f - (histogramLuma[i] / maxH) * 0.65f)
-                        lineTo(x, y)
-                    }
-                    lineTo(size.width, size.height)
-                    close()
+                histPath.reset()
+                histPath.moveTo(0f, size.height)
+                for (i in histogramLuma.indices) {
+                    val x = (i.toFloat() / (histogramLuma.size - 1)) * size.width
+                    val y = size.height * (1f - (histogramLuma[i] / maxH) * 0.65f)
+                    histPath.lineTo(x, y)
                 }
+                histPath.lineTo(size.width, size.height)
+                histPath.close()
                 drawPath(histPath, Color.White.copy(alpha = 0.08f))
             }
 
             // Smooth curve path
             val sorted = points.sortedBy { it.x }
             if (sorted.size >= 2) {
-                val curvePath = Path()
+                curvePath.reset()
                 val steps = 64
                 for (s in 0..steps) {
                     val x = s / steps.toFloat()

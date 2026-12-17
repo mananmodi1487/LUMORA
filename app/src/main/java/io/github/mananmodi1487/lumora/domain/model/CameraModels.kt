@@ -1,12 +1,34 @@
 package io.github.mananmodi1487.lumora.domain.model
 
+import androidx.compose.runtime.Immutable
+
 enum class CameraMode(val label: String) {
-    AUTO("AUTO"),
-    PRO("PRO"),
+    AUTO("PHOTO"),
     PORTRAIT("PORTRAIT"),
     NIGHT("NIGHT"),
     MOON("MOON"),
-    VIDEO("VIDEO")
+    VIDEO("VIDEO"),
+    PRO("PRO")
+}
+
+enum class CapturePriority(
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String,
+    val defaultJpegQuality: Int
+) {
+    SPEED(
+        label = "Speed (Default)",
+        shortLabel = "FAST",
+        subtitle = "Minimize capture latency with full-res JPEG 95 output for responsive shooting.",
+        defaultJpegQuality = 95
+    ),
+    PRO_QUALITY(
+        label = "Pro Quality",
+        shortLabel = "MAX",
+        subtitle = "Maximize multi-stage frame quality with user-selected JPEG compression up to 100.",
+        defaultJpegQuality = 100
+    )
 }
 
 enum class AspectRatioMode(val label: String, val ratioValue: Float) {
@@ -52,7 +74,7 @@ enum class VideoQualityOption(val label: String, val width: Int, val height: Int
 
 enum class ExportQuality(val label: String, val jpegQuality: Int) {
     STANDARD("Balanced (90%)", 90),
-    HIGH("High (96%)", 96),
+    HIGH("High (95%)", 95),
     MASTER("Master (100%)", 100)
 }
 
@@ -61,6 +83,7 @@ enum class ZoomKind {
     DIGITAL
 }
 
+@Immutable
 data class LensOption(
     val id: String,
     val label: String,
@@ -75,6 +98,7 @@ enum class SuperResScale(val factor: Int, val label: String) {
     X4(4, "4×")
 }
 
+@Immutable
 data class SuperResConfig(
     val aiSuperResEnabled: Boolean = false,
     val targetScale: SuperResScale = SuperResScale.X2,
@@ -85,6 +109,7 @@ data class SuperResConfig(
     val modelStatusMessage: String = "AI model not installed"
 )
 
+@Immutable
 data class MoonModeState(
     val burstFrames: Int = 10,
     val stabilityScore: Float = 0.85f,
@@ -107,6 +132,7 @@ enum class FocusStatus {
     MANUAL
 }
 
+@Immutable
 data class ProControlsState(
     val manualExposureEnabled: Boolean = false,
     val iso: Int = 200,
@@ -125,6 +151,7 @@ data class ProControlsState(
     val rawDngEnabled: Boolean = false
 )
 
+@Immutable
 data class VideoControlsState(
     val quality: VideoQualityOption = VideoQualityOption.FHD_1080P,
     val targetFps: Int = 30,

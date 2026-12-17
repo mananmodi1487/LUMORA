@@ -1,18 +1,22 @@
 package io.github.mananmodi1487.lumora.ui.viewmodel
 
 import android.net.Uri
+import android.os.SystemClock
 import androidx.camera.core.CameraSelector
 import androidx.camera.view.PreviewView
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import io.github.mananmodi1487.lumora.BuildConfig
 import io.github.mananmodi1487.lumora.LumoraAppContainer
 import io.github.mananmodi1487.lumora.camera.LevelReading
 import io.github.mananmodi1487.lumora.camera.LiveExposureTelemetry
 import io.github.mananmodi1487.lumora.data.LumoraSettings
 import io.github.mananmodi1487.lumora.domain.model.AspectRatioMode
 import io.github.mananmodi1487.lumora.domain.model.CameraMode
+import io.github.mananmodi1487.lumora.domain.model.CapturePriority
 import io.github.mananmodi1487.lumora.domain.model.CapturedPhotoItem
 import io.github.mananmodi1487.lumora.domain.model.ColorGradeParams
 import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
@@ -37,10 +41,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+@Immutable
 data class CameraUiState(
     val cameraMode: CameraMode = CameraMode.AUTO,
     val isFrontCamera: Boolean = false,
@@ -53,12 +61,10 @@ data class CameraUiState(
     val proControls: ProControlsState = ProControlsState(),
     val videoControls: VideoControlsState = VideoControlsState(),
     val superResConfig: SuperResConfig = SuperResConfig(),
-    val moonState: MoonModeState = MoonModeState(),
     val zoomRatio: Float = 1f,
     val zoomKind: ZoomKind = ZoomKind.OPTICAL,
     val lensOptions: List<LensOption> = listOf(LensOption("wide", "1x", 1f)),
     val capabilities: DeviceCameraCapabilities = DeviceCameraCapabilities(),
-    val liveStats: ImageStats = ImageStats(),
     val isCapturing: Boolean = false,
     val burstProgressText: String? = null,
     val isProcessingCapture: Boolean = false,
@@ -69,6 +75,23 @@ data class CameraUiState(
     val showShutterFlashOverlay: Boolean = false,
     val statusToastMessage: String? = null,
     val cameraError: String? = null
+)
+
+@Immutable
+data class PerformanceDiagnosticsSnapshot(
+    val previewFps: Float = 0f,
+    val previewResolution: String = "--",
+    val cameraBindMs: Long = 0L,
+    val analysisBound: Boolean = false,
+    val analysisDurationMs: Long = 0L,
+    val lastCaptureToSaveMs: Long = 0L,
+    val lastSuperResMs: Long = 0L,
+    val droppedUiFrames: Int = 0,
+    val totalUiFrames: Int = 0,
+    val heapUsedMb: Long = 0L,
+    val heapMaxMb: Long = 0L,
+    val systemAvailMb: Long = 0L,
+    val engineMode: String = ""
 )
 
 class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
@@ -85,16 +108,30 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     val galleryItems: StateFlow<List<CapturedPhotoItem>> = container.mediaRepository.observeGallery()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    // High-frequency telemetry & analysis flows intentionally separated from CameraUiState
+    // so sensors / histogram / exposure / focus ticks never trigger full-screen Compose recomposition.
     val telemetry: StateFlow<LiveExposureTelemetry> = container.cameraController.telemetry
     val focusStatus: StateFlow<FocusStatus> = container.cameraController.focusStatus
     val levelReading: StateFlow<LevelReading> = container.levelSensor.reading
 
+    private val _liveStatsFlow = MutableStateFlow(ImageStats())
+    val liveStatsFlow: StateFlow<ImageStats> = _liveStatsFlow.asStateFlow()
+
+    private val _moonDetectionState = MutableStateFlow(MoonModeState())
+    val moonDetectionState: StateFlow<MoonModeState> = _moonDetectionState.asStateFlow()
+
     private val _focusPeakingOverlay = MutableStateFlow<android.graphics.Bitmap?>(null)
     val focusPeakingOverlay: StateFlow<android.graphics.Bitmap?> = _focusPeakingOverlay.asStateFlow()
 
+    private val _diagnosticsFlow = MutableStateFlow(
+        PerformanceDiagnosticsSnapshot(engineMode = container.processingEngine.engineName)
+    )
+    val diagnosticsFlow: StateFlow<PerformanceDiagnosticsSnapshot> = _diagnosticsFlow.asStateFlow()
+
     private var timerJob: Job? = null
     private var processingJob: Job? = null
-    private var lastAnalysisUiUpdateMs = 0L
+    private var lastBoundHistogramFlag = false
+    private var lastBoundPeakingFlag = false
 
     init {
         refreshHardwareCapabilities()
@@ -120,35 +157,67 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
             }
         }
 
+        // Only recompute lens buttons when zoom bounds, facing, or capabilities actually change
         viewModelScope.launch {
-            combine(telemetry, _uiState) { tel, state -> tel to state.isFrontCamera }
-                .collect { (tel, isFront) ->
-                    val sensor = _uiState.value.capabilities.forFacing(isFront)
-                    val lenses = container.capabilityManager.buildLensOptions(
-                        sensor = sensor,
-                        minZoom = tel.zoomMin,
-                        maxZoom = tel.zoomMax
+            combine(
+                telemetry.map { it.zoomMin to it.zoomMax }.distinctUntilChanged(),
+                _uiState.map { it.isFrontCamera to it.capabilities }.distinctUntilChanged()
+            ) { (zMin, zMax), (isFront, caps) ->
+                val sensor = caps.forFacing(isFront)
+                container.capabilityManager.buildLensOptions(
+                    sensor = sensor,
+                    minZoom = zMin,
+                    maxZoom = zMax
+                )
+            }.distinctUntilChanged().collect { lenses ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        lensOptions = lenses,
+                        zoomKind = container.capabilityManager.classifyZoom(cur.zoomRatio, lenses)
                     )
-                    if (lenses != _uiState.value.lensOptions) {
-                        _uiState.update { cur ->
-                            cur.copy(
-                                lensOptions = lenses,
-                                zoomKind = container.capabilityManager.classifyZoom(cur.zoomRatio, lenses)
-                            )
+                }
+            }
+        }
+
+        // Synchronize device stability readout only when stability status is observed for Moon Mode
+        viewModelScope.launch {
+            levelReading
+                .map { it.stabilityScore to it.isSteady }
+                .distinctUntilChanged()
+                .collect { (score, steady) ->
+                    if (_uiState.value.cameraMode == CameraMode.MOON) {
+                        _moonDetectionState.update {
+                            it.copy(stabilityScore = score, isStableForCapture = steady)
                         }
                     }
                 }
         }
 
-        viewModelScope.launch {
-            levelReading.collect { level ->
-                _uiState.update { state ->
-                    state.copy(
-                        moonState = state.moonState.copy(
-                            stabilityScore = level.stabilityScore,
-                            isStableForCapture = level.isSteady
-                        )
-                    )
+        if (BuildConfig.DEBUG) {
+            viewModelScope.launch(Dispatchers.Default) {
+                while (isActive) {
+                    delay(1000L)
+                    if (settings.value.showDiagnosticsHud) {
+                        val rt = Runtime.getRuntime()
+                        val heapUsed = (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L)
+                        val heapMax = rt.maxMemory() / (1024L * 1024L)
+                        val availMb = container.memoryBudgetManager.availableMemBytes() / (1024L * 1024L)
+                        val tel = telemetry.value
+                        val prevRes = if (tel.previewWidth > 0) "${tel.previewWidth}×${tel.previewHeight}" else "--"
+                        _diagnosticsFlow.update { cur ->
+                            cur.copy(
+                                previewFps = tel.previewFps,
+                                previewResolution = prevRes,
+                                cameraBindMs = tel.cameraBindDurationMs,
+                                analysisBound = tel.analysisBound,
+                                analysisDurationMs = tel.analysisDurationMs,
+                                heapUsedMb = heapUsed,
+                                heapMaxMb = heapMax,
+                                systemAvailMb = availMb,
+                                engineMode = container.processingEngine.engineName
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -170,16 +239,18 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     }
 
     fun refreshOnnxModelStatus() {
-        val validation = container.onnxSuperResInference.getValidationStatus()
-        _uiState.update {
-            it.copy(
-                superResConfig = it.superResConfig.copy(
-                    modelLoaded = validation.isInstalled,
-                    modelCompatible = validation.isCompatible,
-                    modelName = validation.modelName,
-                    modelStatusMessage = validation.statusMessage
+        viewModelScope.launch(Dispatchers.IO) {
+            val validation = container.onnxSuperResInference.getValidationStatus()
+            _uiState.update {
+                it.copy(
+                    superResConfig = it.superResConfig.copy(
+                        modelLoaded = validation.isInstalled,
+                        modelCompatible = validation.isCompatible,
+                        modelName = validation.modelName,
+                        modelStatusMessage = validation.statusMessage
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -198,24 +269,39 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     }
 
     fun removeOnnxModel() {
-        container.onnxSuperResInference.removeInstalledModel()
-        refreshOnnxModelStatus()
+        viewModelScope.launch(Dispatchers.IO) {
+            container.onnxSuperResInference.removeInstalledModel()
+            refreshOnnxModelStatus()
+        }
         showToast("AI model not installed")
     }
 
     fun startSensors() = container.levelSensor.start()
     fun stopSensors() = container.levelSensor.stop()
 
+    fun reportUiFrameMetrics(totalFrames: Int, droppedFrames: Int) {
+        if (!BuildConfig.DEBUG) return
+        _diagnosticsFlow.update {
+            it.copy(totalUiFrames = totalFrames, droppedUiFrames = droppedFrames)
+        }
+    }
+
+    private fun isHistogramWanted(state: CameraUiState, s: LumoraSettings): Boolean =
+        state.proControls.showHistogram || (state.cameraMode != CameraMode.PRO && s.showHistogramInAuto)
+
     fun bindCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         val state = _uiState.value
+        val s = settings.value
         val lensFacing = if (state.isFrontCamera) {
             CameraSelector.LENS_FACING_FRONT
         } else {
             CameraSelector.LENS_FACING_BACK
         }
         val sensor = state.capabilities.forFacing(state.isFrontCamera)
-        container.cameraController.computeFocusPeaking =
-            state.cameraMode == CameraMode.PRO && state.proControls.focusPeakingEnabled
+        val wantHistogram = isHistogramWanted(state, s)
+        val wantPeaking = state.proControls.focusPeakingEnabled && state.cameraMode != CameraMode.VIDEO
+        lastBoundHistogramFlag = wantHistogram
+        lastBoundPeakingFlag = wantPeaking
 
         container.cameraController.bindCamera(
             lifecycleOwner = lifecycleOwner,
@@ -227,21 +313,22 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
             proControls = state.proControls,
             videoControls = state.videoControls,
             supportsManualSensor = sensor?.supportsManualSensor == true,
+            ramTier = state.capabilities.ramTier,
+            capturePriority = s.capturePriority,
+            proJpegQuality = s.exportQuality.jpegQuality,
+            enableHistogram = wantHistogram,
+            enableFocusPeaking = wantPeaking,
             onLiveAnalysis = { output ->
-                val now = System.currentTimeMillis()
-                if (now - lastAnalysisUiUpdateMs >= 120L) {
-                    lastAnalysisUiUpdateMs = now
-                    _uiState.update { cur ->
+                output.stats?.let { _liveStatsFlow.value = it }
+                output.moonDetection?.let { moon ->
+                    _moonDetectionState.update { cur ->
                         cur.copy(
-                            liveStats = output.stats,
-                            moonState = cur.moonState.copy(
-                                moonSceneDetected = output.moonDetection.isMoonCandidate,
-                                moonConfidence = output.moonDetection.confidence,
-                                circularityScore = output.moonDetection.circularityScore,
-                                edgeConsistencyScore = output.moonDetection.edgeConsistencyScore,
-                                sceneContrastScore = output.moonDetection.sceneContrastScore,
-                                detectionReason = output.moonDetection.reason
-                            )
+                            moonSceneDetected = moon.isMoonCandidate,
+                            moonConfidence = moon.confidence,
+                            circularityScore = moon.circularityScore,
+                            edgeConsistencyScore = moon.edgeConsistencyScore,
+                            sceneContrastScore = moon.sceneContrastScore,
+                            detectionReason = moon.reason
                         )
                     }
                 }
@@ -251,6 +338,31 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
                 _uiState.update { it.copy(cameraError = msg) }
             }
         )
+    }
+
+    fun syncAnalysisBindingIfNeeded(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
+        val state = _uiState.value
+        val s = settings.value
+        val wantHist = isHistogramWanted(state, s)
+        val wantPeak = state.proControls.focusPeakingEnabled && state.cameraMode != CameraMode.VIDEO
+        val wantMoon = state.cameraMode == CameraMode.MOON
+        val needAnalysis = state.cameraMode != CameraMode.VIDEO && (wantHist || wantPeak || wantMoon)
+
+        container.cameraController.computeHistogram = wantHist
+        container.cameraController.computeFocusPeaking = wantPeak
+        container.cameraController.detectMoonScene = wantMoon
+
+        if (container.cameraController.hasAnalysisBound() != needAnalysis ||
+            wantHist != lastBoundHistogramFlag ||
+            wantPeak != lastBoundPeakingFlag
+        ) {
+            if (container.cameraController.hasAnalysisBound() != needAnalysis) {
+                bindCamera(lifecycleOwner, previewView)
+            } else {
+                lastBoundHistogramFlag = wantHist
+                lastBoundPeakingFlag = wantPeak
+            }
+        }
     }
 
     fun setCameraMode(mode: CameraMode, lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
@@ -274,6 +386,9 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
                 showProfileDrawer = false,
                 cameraError = null
             )
+        }
+        if (mode != CameraMode.MOON) {
+            _moonDetectionState.update { it.copy(moonSceneDetected = false, moonConfidence = 0f, detectionReason = "") }
         }
         bindCamera(lifecycleOwner, previewView)
         if (mode == CameraMode.MOON) {
@@ -345,8 +460,18 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
         val tel = telemetry.value
         val clamped = ratio.coerceIn(tel.zoomMin, tel.zoomMax)
         val kind = container.capabilityManager.classifyZoom(clamped, _uiState.value.lensOptions)
-        _uiState.update { it.copy(zoomRatio = clamped, zoomKind = kind) }
+        _uiState.update { cur ->
+            if (kotlin.math.abs(cur.zoomRatio - clamped) < 0.005f && cur.zoomKind == kind) cur
+            else cur.copy(zoomRatio = clamped, zoomKind = kind)
+        }
         container.cameraController.setZoomRatio(clamped)
+    }
+
+    /** Atomic relative zoom used by pinch gestures to avoid stale state reads in pointerInput(Unit). */
+    fun zoomBy(factor: Float) {
+        val tel = telemetry.value
+        val next = (_uiState.value.zoomRatio * factor).coerceIn(tel.zoomMin, tel.zoomMax)
+        setZoomRatio(next)
     }
 
     fun tapToFocus(previewView: PreviewView, x: Float, y: Float) {
@@ -358,6 +483,19 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
         )
     }
 
+    fun setCapturePriority(
+        priority: CapturePriority,
+        lifecycleOwner: LifecycleOwner,
+        previewView: PreviewView
+    ) {
+        if (settings.value.capturePriority == priority) return
+        updateSettings { it.copy(capturePriority = priority) }
+        // Rebind ImageCapture captureMode cleanly when switching Speed <-> Pro Quality
+        if (_uiState.value.cameraMode != CameraMode.VIDEO) {
+            bindCamera(lifecycleOwner, previewView)
+        }
+    }
+
     fun toggleAiSuperRes() {
         val ramTier = _uiState.value.capabilities.ramTier
         val nextEnabled = !_uiState.value.superResConfig.aiSuperResEnabled
@@ -367,11 +505,11 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
         }
         _uiState.update {
             it.copy(
-                superResConfig = it.superResConfig.copy(aiSuperResEnabled = nextEnabled),
-                moonState = if (it.cameraMode == CameraMode.MOON) {
-                    it.moonState.copy(aiEnhanceEnabled = nextEnabled)
-                } else it.moonState
+                superResConfig = it.superResConfig.copy(aiSuperResEnabled = nextEnabled)
             )
+        }
+        _moonDetectionState.update { cur ->
+            if (_uiState.value.cameraMode == CameraMode.MOON) cur.copy(aiEnhanceEnabled = nextEnabled) else cur
         }
     }
 
@@ -387,15 +525,14 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     }
 
     fun updateMoonBurstFrames(count: Int) {
-        _uiState.update {
-            it.copy(moonState = it.moonState.copy(burstFrames = count.coerceIn(8, 12)))
+        _moonDetectionState.update {
+            it.copy(burstFrames = count.coerceIn(8, 12))
         }
     }
 
     fun toggleMoonHighlightProtection() {
-        val next = !_uiState.value.moonState.highlightProtectionEnabled
-        _uiState.update {
-            it.copy(moonState = it.moonState.copy(highlightProtectionEnabled = next))
+        _moonDetectionState.update {
+            it.copy(highlightProtectionEnabled = !it.highlightProtectionEnabled)
         }
     }
 
@@ -446,6 +583,17 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
         }
     }
 
+    fun closeAllDrawers() {
+        _uiState.update {
+            it.copy(
+                showProfileDrawer = false,
+                showProDrawer = false,
+                showSuperResDrawer = false,
+                showAdvancedColorSheet = false
+            )
+        }
+    }
+
     fun setAdvancedColorSheetVisible(visible: Boolean) {
         _uiState.update { it.copy(showAdvancedColorSheet = visible) }
     }
@@ -455,8 +603,10 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
         val sensor = _uiState.value.capabilities.forFacing(_uiState.value.isFrontCamera)
         val supportsManual = sensor?.supportsManualSensor == true
 
-        container.cameraController.computeFocusPeaking =
-            _uiState.value.cameraMode == CameraMode.PRO && next.focusPeakingEnabled
+        val wantPeaking = next.focusPeakingEnabled && _uiState.value.cameraMode != CameraMode.VIDEO
+        val wantHist = next.showHistogram || (_uiState.value.cameraMode != CameraMode.PRO && settings.value.showHistogramInAuto)
+        container.cameraController.computeFocusPeaking = wantPeaking
+        container.cameraController.computeHistogram = wantHist
         if (!next.focusPeakingEnabled) _focusPeakingOverlay.value = null
 
         _uiState.update { it.copy(proControls = next) }
@@ -511,10 +661,16 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     }
 
     private fun executeCapture(onSaved: (CapturedPhotoItem) -> Unit) {
+        val captureStartMs = SystemClock.elapsedRealtime()
         val stateSnapshot = _uiState.value
+        val moonSnapshot = _moonDetectionState.value
         val settingsSnapshot = settings.value
         val telSnapshot = telemetry.value
         val sensor = stateSnapshot.capabilities.forFacing(stateSnapshot.isFrontCamera)
+        val effectiveJpegQuality = when (settingsSnapshot.capturePriority) {
+            CapturePriority.SPEED -> 95
+            CapturePriority.PRO_QUALITY -> settingsSnapshot.exportQuality.jpegQuality
+        }
 
         val useBurstSuperRes = stateSnapshot.cameraMode == CameraMode.MOON ||
             (stateSnapshot.superResConfig.aiSuperResEnabled && stateSnapshot.zoomRatio >= 1.5f) ||
@@ -522,7 +678,7 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
 
         if (useBurstSuperRes) {
             val burstCount = if (stateSnapshot.cameraMode == CameraMode.MOON) {
-                stateSnapshot.moonState.burstFrames
+                moonSnapshot.burstFrames
             } else {
                 stateSnapshot.superResConfig.burstFrameCount
             }
@@ -557,6 +713,7 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
                         )
                     }
                     processingJob = viewModelScope.launch {
+                        val srStartMs = SystemClock.elapsedRealtime()
                         runCatching {
                             container.mediaRepository.processAndSaveBurstSuperRes(
                                 frames = frames,
@@ -574,9 +731,15 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
                                 liveShutterNs = telSnapshot.exposureTimeNs,
                                 focalLengthMm = sensor?.supportedFocalLengthsMm?.firstOrNull(),
                                 zoomUsed = stateSnapshot.zoomRatio,
-                                isDigitalZoom = stateSnapshot.zoomKind == ZoomKind.DIGITAL
+                                isDigitalZoom = stateSnapshot.zoomKind == ZoomKind.DIGITAL,
+                                jpegQualityOverride = effectiveJpegQuality
                             )
                         }.onSuccess { item ->
+                            val srElapsed = SystemClock.elapsedRealtime() - srStartMs
+                            val totalElapsed = SystemClock.elapsedRealtime() - captureStartMs
+                            _diagnosticsFlow.update {
+                                it.copy(lastCaptureToSaveMs = totalElapsed, lastSuperResMs = srElapsed)
+                            }
                             _uiState.update {
                                 it.copy(isProcessingCapture = false, burstProgressText = null)
                             }
@@ -600,10 +763,10 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
             return
         }
 
-        // Standard full-resolution single-frame capture
+        // Fast full-resolution single-frame capture
         _uiState.update { it.copy(isCapturing = true, showShutterFlashOverlay = true) }
         viewModelScope.launch {
-            delay(85L)
+            delay(80L)
             _uiState.update { it.copy(showShutterFlashOverlay = false) }
         }
 
@@ -626,9 +789,12 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
                             liveShutterNs = telSnapshot.exposureTimeNs,
                             focalLengthMm = sensor?.supportedFocalLengthsMm?.firstOrNull(),
                             zoomUsed = stateSnapshot.zoomRatio,
-                            isDigitalZoom = stateSnapshot.zoomKind == ZoomKind.DIGITAL
+                            isDigitalZoom = stateSnapshot.zoomKind == ZoomKind.DIGITAL,
+                            jpegQualityOverride = effectiveJpegQuality
                         )
                     }.onSuccess { item ->
+                        val elapsed = SystemClock.elapsedRealtime() - captureStartMs
+                        _diagnosticsFlow.update { it.copy(lastCaptureToSaveMs = elapsed) }
                         _uiState.update { it.copy(isProcessingCapture = false) }
                         showToast("Saved ${item.width}×${item.height} · ${item.profileName}")
                         onSaved(item)
@@ -757,6 +923,8 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
 
     override fun onCleared() {
         super.onCleared()
+        timerJob?.cancel()
+        processingJob?.cancel()
         stopSensors()
         container.cameraController.shutdown()
     }

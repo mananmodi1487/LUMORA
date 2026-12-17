@@ -1,6 +1,5 @@
 package io.github.mananmodi1487.lumora.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -51,7 +49,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.mananmodi1487.lumora.ui.theme.CharcoalElevated
 import io.github.mananmodi1487.lumora.ui.theme.GlassBorder
-import io.github.mananmodi1487.lumora.ui.theme.GlassBorderHighlight
 import io.github.mananmodi1487.lumora.ui.theme.GlassSurface
 import io.github.mananmodi1487.lumora.ui.theme.GlassSurfaceStrong
 import io.github.mananmodi1487.lumora.ui.theme.LumoraAmber
@@ -61,28 +58,28 @@ import io.github.mananmodi1487.lumora.ui.theme.OpticalMuted
 import io.github.mananmodi1487.lumora.ui.theme.OpticalSilver
 import io.github.mananmodi1487.lumora.ui.theme.RecordCrimson
 
+private val PanelBgRegular = GlassSurface
+private val PanelBgStrong = GlassSurfaceStrong
+private val PanelBorderRegular = GlassBorder
+private val IconBgDisabled = Color(0x3314171E)
+private val IconBgActive = Color(0x3DF5B841)
+private val IconBgDefault = Color(0x88141820)
+private val ChipBgDisabled = Color(0x3312151C)
+private val ChipBgDefault = Color(0x80161B23)
+private val ShutterOuterFill = Color(0x28FFFFFF)
+
 @Composable
 fun GlassPanel(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = RoundedCornerShape(20.dp),
     strong: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val bgBrush = Brush.verticalGradient(
-        colors = if (strong) {
-            listOf(Color(0xE01B202A), GlassSurfaceStrong)
-        } else {
-            listOf(Color(0xCC1B202A), GlassSurface)
-        }
-    )
-    val borderBrush = Brush.verticalGradient(
-        colors = listOf(GlassBorderHighlight, GlassBorder)
-    )
     Box(
         modifier = modifier
             .clip(shape)
-            .background(bgBrush)
-            .border(width = 0.75.dp, brush = borderBrush, shape = shape),
+            .background(if (strong) PanelBgStrong else PanelBgRegular)
+            .border(width = 0.75.dp, color = PanelBorderRegular, shape = shape),
         content = content
     )
 }
@@ -97,23 +94,17 @@ fun GlassIconButton(
     badgeText: String? = null,
     enabled: Boolean = true
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            !enabled -> Color(0x3314171E)
-            active -> Color(0x3DF5B841)
-            else -> Color(0x88141820)
-        },
-        label = "glass_icon_bg"
-    )
-    val tintColor by animateColorAsState(
-        targetValue = when {
-            !enabled -> OpticalMuted.copy(alpha = 0.45f)
-            active -> LumoraAmberBright
-            else -> OpticalSilver
-        },
-        label = "glass_icon_tint"
-    )
-    val borderColor = if (active) LumoraAmber.copy(alpha = 0.55f) else GlassBorder
+    val bgColor = when {
+        !enabled -> IconBgDisabled
+        active -> IconBgActive
+        else -> IconBgDefault
+    }
+    val tintColor = when {
+        !enabled -> OpticalMuted.copy(alpha = 0.45f)
+        active -> LumoraAmberBright
+        else -> OpticalSilver
+    }
+    val borderColor = if (active) LumoraAmber.copy(alpha = 0.55f) else PanelBorderRegular
 
     Box(
         modifier = modifier
@@ -158,18 +149,15 @@ fun GlassChipButton(
     enabled: Boolean = true,
     accentColor: Color = LumoraAmber
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            !enabled -> Color(0x3312151C)
-            selected -> accentColor.copy(alpha = 0.22f)
-            else -> Color(0x80161B23)
-        },
-        label = "chip_bg"
-    )
+    val bgColor = when {
+        !enabled -> ChipBgDisabled
+        selected -> accentColor.copy(alpha = 0.22f)
+        else -> ChipBgDefault
+    }
     val borderColor = when {
-        !enabled -> GlassBorder.copy(alpha = 0.12f)
+        !enabled -> PanelBorderRegular.copy(alpha = 0.12f)
         selected -> accentColor.copy(alpha = 0.75f)
-        else -> GlassBorder
+        else -> PanelBorderRegular
     }
     val textColor = when {
         !enabled -> OpticalMuted.copy(alpha = 0.45f)
@@ -213,15 +201,15 @@ fun LumoraShutterButton(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.90f else 1f,
+        targetValue = if (isPressed) 0.91f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "shutter_scale"
     )
     val innerSize: Dp by animateDpAsState(
         targetValue = when {
             isVideoMode && isRecording -> 28.dp
-            isVideoMode -> 54.dp
-            else -> 60.dp
+            isVideoMode -> 56.dp
+            else -> 62.dp
         },
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "shutter_inner_size"
@@ -230,28 +218,19 @@ fun LumoraShutterButton(
         targetValue = if (isVideoMode && isRecording) 8.dp else 32.dp,
         label = "shutter_corner"
     )
-    val innerColor by animateColorAsState(
-        targetValue = when {
-            isVideoMode -> RecordCrimson
-            isBusy -> LumoraAmber
-            else -> accentColor
-        },
-        label = "shutter_inner_color"
-    )
+    val innerColor = when {
+        isVideoMode -> RecordCrimson
+        isBusy -> LumoraAmber
+        else -> accentColor
+    }
 
     Box(
         modifier = modifier
-            .size(82.dp)
+            .size(80.dp)
             .scale(scale)
             .clip(CircleShape)
-            .background(Color(0x3DFFFFFF))
-            .border(
-                width = 3.dp,
-                brush = Brush.linearGradient(
-                    listOf(Color.White.copy(alpha = 0.92f), Color.White.copy(alpha = 0.45f))
-                ),
-                shape = CircleShape
-            )
+            .background(ShutterOuterFill)
+            .border(width = 3.2.dp, color = Color.White.copy(alpha = 0.92f), shape = CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -270,7 +249,6 @@ fun LumoraShutterButton(
                 .size(innerSize)
                 .clip(RoundedCornerShape(innerCorner))
                 .background(innerColor)
-                .border(1.dp, ObsidianBlack.copy(alpha = 0.2f), RoundedCornerShape(innerCorner))
         )
     }
 }

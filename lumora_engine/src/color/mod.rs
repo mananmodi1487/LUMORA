@@ -281,8 +281,20 @@ pub fn process_argb_buffer(
     params: &ColorGradeConfig,
     preserve_input_stats: Option<&ImageStatsResult>,
 ) -> Vec<i32> {
-    if source_pixels.is_empty() || width == 0 || height == 0 {
-        return source_pixels.to_vec();
+    let mut working = source_pixels.to_vec();
+    process_argb_buffer_in_place(&mut working, width, height, params, preserve_input_stats);
+    working
+}
+
+pub fn process_argb_buffer_in_place(
+    working: &mut Vec<i32>,
+    width: usize,
+    height: usize,
+    params: &ColorGradeConfig,
+    preserve_input_stats: Option<&ImageStatsResult>,
+) {
+    if working.is_empty() || width == 0 || height == 0 {
+        return;
     }
 
     let has_hsl = params
@@ -305,21 +317,29 @@ pub fn process_argb_buffer(
             && params.vignette <= 0.01
             && !has_hsl)
     {
-        return source_pixels.to_vec();
+        return;
     }
 
-    let effective = resolve_effective_params(params, source_pixels, width, height, preserve_input_stats);
+    let effective = resolve_effective_params(params, working, width, height, preserve_input_stats);
 
-    let mut working = if effective.noise_reduction > 0.04 {
-        apply_edge_preserving_denoise(source_pixels, width, height, effective.noise_reduction)
-    } else {
-        source_pixels.to_vec()
-    };
+    if effective.noise_reduction > 0.04 {
+        *working = apply_edge_preserving_denoise(working, width, height, effective.noise_reduction);
+    }
 
     let master_lut = build_curve_lut(&effective.curves.master);
     let red_lut = build_curve_lut(&effective.curves.red);
     let green_lut = build_curve_lut(&effective.curves.green);
     let blue_lut = build_curve_lut(&effective.curves.blue);
+
+    // Precompose per-channel curve LUT + master curve LUT into normalized f32 [0..1] LUTs
+    let mut comp_r_lut = [0.0_f32; 256];
+    let mut comp_g_lut = [0.0_f32; 256];
+    let mut comp_b_lut = [0.0_f32; 256];
+    for i in 0..256 {
+        comp_r_lut[i] = master_lut[red_lut[i] as usize] as f32 / 255.0;
+        comp_g_lut[i] = master_lut[green_lut[i] as usize] as f32 / 255.0;
+        comp_b_lut[i] = master_lut[blue_lut[i] as usize] as f32 / 255.0;
+    }
 
     let ev_gain = 2.0_f32.powf(effective.exposure_ev.clamp(-2.5, 2.5));
     let temp_shift = effective.temperature * 0.24;
@@ -328,11 +348,30 @@ pub fn process_argb_buffer(
     let g_gain = (1.0 - tint_shift * 0.65).clamp(0.6, 1.5);
     let b_gain = (1.0 - temp_shift + tint_shift * 0.35).clamp(0.6, 1.5);
 
+    // Precompute 256-entry EV + WB + soft_clip LUTs (eliminates per-pixel exp() calls)
+    let mut r_lin_lut = [0.0_f32; 256];
+    let mut g_lin_lut = [0.0_f32; 256];
+    let mut b_lin_lut = [0.0_f32; 256];
+    for i in 0..256 {
+        let base = i as f32 / 255.0 * ev_gain;
+        r_lin_lut[i] = soft_clip(base * r_gain);
+        g_lin_lut[i] = soft_clip(base * g_gain);
+        b_lin_lut[i] = soft_clip(base * b_gain);
+    }
+
     let eff_has_hsl = effective
         .hsl
         .iter()
         .any(|h| h.hue_shift.abs() > 0.2 || h.saturation.abs() > 0.01 || h.luminance.abs() > 0.01);
     let contrast_amount = effective.contrast * 0.55;
+    let has_tone = effective.shadows != 0.0 || effective.highlights != 0.0;
+    let has_bw = effective.blacks != 0.0 || effective.whites != 0.0;
+    let has_split_tone = effective.shadow_tint_cool > 0.01 || effective.highlight_tint_warm > 0.01;
+    let has_chroma = effective.vibrance != 0.0 || effective.saturation != 0.0;
+    let needs_skin_check = effective.vibrance != 0.0 || effective.saturation > 0.0;
+    let has_vignette = effective.vignette > 0.01;
+    let has_grain = effective.grain > 0.01;
+
     let half_w = width as f32 * 0.5;
     let half_h = height as f32 * 0.5;
     let inv_max_r_sq = 1.0 / (half_w * half_w + half_h * half_h).max(1.0);
@@ -346,27 +385,29 @@ pub fn process_argb_buffer(
             let idx = row_offset + x;
             let px = working[idx];
             let alpha = px & (0xFF00_0000_u32 as i32);
-            let orig_r = (px >> 16) & 0xFF;
-            let orig_g = (px >> 8) & 0xFF;
-            let orig_b = px & 0xFF;
+            let orig_r = ((px >> 16) & 0xFF) as usize;
+            let orig_g = ((px >> 8) & 0xFF) as usize;
+            let orig_b = (px & 0xFF) as usize;
 
-            let mut r = soft_clip((orig_r as f32 / 255.0) * ev_gain * r_gain);
-            let mut g = soft_clip((orig_g as f32 / 255.0) * ev_gain * g_gain);
-            let mut b = soft_clip((orig_b as f32 / 255.0) * ev_gain * b_gain);
+            let mut r = r_lin_lut[orig_r];
+            let mut g = g_lin_lut[orig_g];
+            let mut b = b_lin_lut[orig_b];
 
-            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            let mut tone_gain = 1.0_f32;
-            if effective.shadows != 0.0 {
-                tone_gain += effective.shadows * (1.0 - smoothstep(0.05, 0.52, luma)) * 0.65;
+            if has_tone {
+                let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                let mut tone_gain = 1.0_f32;
+                if effective.shadows != 0.0 {
+                    tone_gain += effective.shadows * (1.0 - smoothstep(0.05, 0.52, luma)) * 0.65;
+                }
+                if effective.highlights != 0.0 {
+                    tone_gain += effective.highlights * smoothstep(0.45, 0.96, luma) * 0.48;
+                }
+                r = (r * tone_gain).clamp(0.0, 1.0);
+                g = (g * tone_gain).clamp(0.0, 1.0);
+                b = (b * tone_gain).clamp(0.0, 1.0);
             }
-            if effective.highlights != 0.0 {
-                tone_gain += effective.highlights * smoothstep(0.45, 0.96, luma) * 0.48;
-            }
-            r = (r * tone_gain).clamp(0.0, 1.0);
-            g = (g * tone_gain).clamp(0.0, 1.0);
-            b = (b * tone_gain).clamp(0.0, 1.0);
 
-            if effective.blacks != 0.0 || effective.whites != 0.0 {
+            if has_bw {
                 let black_off = effective.blacks * 0.06;
                 let white_scale = 1.0 + effective.whites * 0.14;
                 r = ((r + black_off) * white_scale).clamp(0.0, 1.0);
@@ -383,11 +424,11 @@ pub fn process_argb_buffer(
             let ri = ((r * 255.0).round() as usize).min(255);
             let gi = ((g * 255.0).round() as usize).min(255);
             let bi = ((b * 255.0).round() as usize).min(255);
-            r = master_lut[red_lut[ri] as usize] as f32 / 255.0;
-            g = master_lut[green_lut[gi] as usize] as f32 / 255.0;
-            b = master_lut[blue_lut[bi] as usize] as f32 / 255.0;
+            r = comp_r_lut[ri];
+            g = comp_g_lut[gi];
+            b = comp_b_lut[bi];
 
-            if effective.shadow_tint_cool > 0.01 || effective.highlight_tint_warm > 0.01 {
+            if has_split_tone {
                 let post_luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
                 let shadow_w = (1.0 - smoothstep(0.0, 0.42, post_luma)) * effective.shadow_tint_cool * 0.055;
                 let high_w = smoothstep(0.55, 1.0, post_luma) * effective.highlight_tint_warm * 0.045;
@@ -396,8 +437,12 @@ pub fn process_argb_buffer(
                 b = (b + shadow_w * 1.0 - high_w * 0.65).clamp(0.0, 1.0);
             }
 
-            let skin_prot = if is_skin_pixel(orig_r, orig_g, orig_b) { 0.35 } else { 1.0 };
-            if effective.vibrance != 0.0 || effective.saturation != 0.0 {
+            if has_chroma {
+                let skin_prot = if needs_skin_check && is_skin_pixel(orig_r as i32, orig_g as i32, orig_b as i32) {
+                    0.35
+                } else {
+                    1.0
+                };
                 let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
                 let c_max = r.max(g.max(b));
                 let c_min = r.min(g.min(b));
@@ -417,7 +462,7 @@ pub fn process_argb_buffer(
                 b = adjusted[2];
             }
 
-            if effective.vignette > 0.01 {
+            if has_vignette {
                 let dx = x as f32 - half_w;
                 let dist_sq_norm = (dx * dx + dy_sq) * inv_max_r_sq;
                 let vig = 1.0 - (effective.vignette * 0.58 * dist_sq_norm.powf(1.35));
@@ -426,7 +471,7 @@ pub fn process_argb_buffer(
                 b *= vig;
             }
 
-            if effective.grain > 0.01 {
+            if has_grain {
                 let noise = deterministic_noise(x as i32, y as i32) * effective.grain * 0.065;
                 r = (r + noise).clamp(0.0, 1.0);
                 g = (g + noise).clamp(0.0, 1.0);
@@ -441,9 +486,7 @@ pub fn process_argb_buffer(
     }
 
     if effective.sharpness > 0.02 {
-        apply_edge_aware_sharpen(&working, width, height, effective.sharpness)
-    } else {
-        working
+        *working = apply_edge_aware_sharpen(working, width, height, effective.sharpness);
     }
 }
 

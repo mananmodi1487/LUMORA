@@ -32,9 +32,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.mananmodi1487.lumora.BuildConfig
 import io.github.mananmodi1487.lumora.R
 import io.github.mananmodi1487.lumora.data.LumoraSettings
 import io.github.mananmodi1487.lumora.domain.model.AspectRatioMode
+import io.github.mananmodi1487.lumora.domain.model.CapturePriority
 import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
 import io.github.mananmodi1487.lumora.domain.model.ExportQuality
 import io.github.mananmodi1487.lumora.domain.model.GridOverlayMode
@@ -216,7 +218,27 @@ fun CameraSettingsScreen(
                             }
                         }
 
-                        Text("JPEG Export Quality", style = MaterialTheme.typography.bodyMedium, color = OpticalSilver)
+                        Text("Capture Speed Priority", style = MaterialTheme.typography.bodyMedium, color = OpticalSilver)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CapturePriority.entries.forEach { priority ->
+                                GlassChipButton(
+                                    label = priority.label,
+                                    selected = settings.capturePriority == priority,
+                                    onClick = { onUpdateSettings { it.copy(capturePriority = priority) } },
+                                    modifier = Modifier.testTag("settings_priority_${priority.name.lowercase()}")
+                                )
+                            }
+                        }
+                        Text(
+                            text = settings.capturePriority.subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = OpticalMuted
+                        )
+
+                        Text("JPEG Export Quality (Pro Quality Mode)", style = MaterialTheme.typography.bodyMedium, color = OpticalSilver)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -266,6 +288,15 @@ fun CameraSettingsScreen(
                             checked = settings.thermalBalancedProcessing,
                             onCheckedChange = { v -> onUpdateSettings { it.copy(thermalBalancedProcessing = v) } }
                         )
+                        if (BuildConfig.DEBUG) {
+                            SettingsSwitchRow(
+                                title = "Developer Performance HUD",
+                                subtitle = "Shows live preview FPS, bind latency, analysis timing, dropped UI frames, and memory headroom.",
+                                checked = settings.showDiagnosticsHud,
+                                onCheckedChange = { v -> onUpdateSettings { it.copy(showDiagnosticsHud = v) } },
+                                switchModifier = Modifier.testTag("diagnostics_hud_switch")
+                            )
+                        }
                     }
                 }
             }
@@ -298,7 +329,8 @@ private fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    switchModifier: Modifier = Modifier
 ) {
     Row(
         modifier = Modifier
@@ -317,7 +349,8 @@ private fun SettingsSwitchRow(
             colors = SwitchDefaults.colors(
                 checkedThumbColor = ObsidianBlack,
                 checkedTrackColor = LumoraAmber
-            )
+            ),
+            modifier = switchModifier
         )
     }
 }

@@ -89,10 +89,11 @@ LUMORA strictly distinguishes shipped features from experimental subsystems and 
 ### Implemented
 
 - **CameraX Hardware Pipeline (`LumoraCameraController`)**
-  - Dedicated 1080p `PERFORMANCE` `Preview` stream for a sharp, fluid live viewfinder.
-  - Separate max-resolution `ImageCapture` pipeline (`HIGHEST_AVAILABLE_STRATEGY`, `CAPTURE_MODE_MAXIMIZE_QUALITY`, JPEG quality 100) for full-sensor stills.
-  - Throttled `640×480` `ImageAnalysis` pipeline (`STRATEGY_KEEP_ONLY_LATEST`) for real-time metering, histograms, and focus/level telemetry.
-  - Multi-lens switching (wide / ultra-wide / telephoto / front where exposed by Camera2), video capture, flash modes (`OFF`, `ON`, `AUTO`, `TORCH`), capture timer, aspect ratio switcher, rule-of-thirds/golden-ratio grids, and hardware orientation horizon level.
+  - Strict pipeline split: normal `PHOTO` (`AUTO`, `PORTRAIT`, `NIGHT`) binds only `Preview` + `ImageCapture` (no background `ImageAnalysis`); `VIDEO` binds only `Preview` + `VideoCapture`.
+  - Adaptive `PERFORMANCE` `Preview` stream (`720p` on low/standard RAM tiers, `1080p` on high RAM tiers) with `EDGE_MODE_FAST` and `NOISE_REDUCTION_MODE_FAST` for responsive live viewfinding.
+  - Capture Priority options: **Speed (Default)** (`CAPTURE_MODE_MINIMIZE_LATENCY`, JPEG 95) and **Pro Quality** (`CAPTURE_MODE_MAXIMIZE_QUALITY`, JPEG up to 100) with independent full-sensor `HIGHEST_AVAILABLE_STRATEGY`.
+  - Conditional throttled `320×240` `ImageAnalysis` (`STRATEGY_KEEP_ONLY_LATEST`) attached only when Live Histogram (2–4 Hz), Focus Peaking (~4.5 Hz), or Moon Scene Detection (1–2 Hz) is active.
+  - Hardware-exposed lens pills (no synthetic digital zoom pills on single-sensor hardware), video capture, flash modes (`OFF`, `ON`, `AUTO`, `TORCH`), capture timer, aspect ratio switcher, composition grids, hardware orientation horizon level, and debug-only (`BuildConfig.DEBUG`) frame-metrics Diagnostics HUD.
 - **Color Grading & Look Studio**
   - Built-in photographic looks including **Adaptive Natural**, **Cinematic**, **Ultra Vibrant**, and monochrome/film-inspired presets.
   - Parametric adjustments: exposure, contrast, highlights, shadows, temperature, tint, vibrance, saturation, clarity, vignette, and film grain.
@@ -102,7 +103,7 @@ LUMORA strictly distinguishes shipped features from experimental subsystems and 
   - Manual ISO, shutter exposure duration, manual focus distance slider, white balance presets & Kelvin temperature, and EV exposure compensation (gated transparently against per-device `CameraCharacteristics` capabilities).
 - **Bounded-Tile Memory Safety (`MemoryBudgetManager`)**
   - Inspects `ActivityManager.memoryClass`, `isLowRamDevice`, and live `availMem` without relying on `android:largeHeap`.
-  - Runs color grading in bounded `512px` tiles (`BitmapProcessingHelper`) and multi-frame drizzle alignment in `128px–256px` tiles with strict cancellation and prompt bitmap/buffer cleanup.
+  - Runs color grading in bounded `512px` tiles (`BitmapProcessingHelper`) and multi-frame drizzle alignment in `128px–256px` tiles with reused scratch buffers, strict cancellation, and prompt bitmap/buffer cleanup.
 - **Local Gallery & Privacy-Hardened Storage**
   - On-device Room database + MediaStore gallery preview and DataStore preferences; zero cloud sync.
   - `android:allowBackup="false"` plus explicit exclusions in `backup_rules.xml` and Android 12+ `data_extraction_rules.xml` (`<cloud-backup>` and `<device-transfer>`).
@@ -116,7 +117,7 @@ LUMORA strictly distinguishes shipped features from experimental subsystems and 
 - **Moon Mode**
   - Connected-component bright-region detector scoring circularity, edge sharpness, and scene contrast alongside telephoto zoom and 8–12 frame burst alignment.
 - **AI Super-Resolution via Local ONNX Runtime (`OnnxSuperResInference`)**
-  - Offline and optional (`com.microsoft.onnxruntime:onnxruntime-android:1.20.0`).
+  - Strictly lazy-loaded, offline, and optional (`com.microsoft.onnxruntime:onnxruntime-android:1.20.0`) with JSON sidecar caching (`lumora_sr_model.meta.json`) so `OrtEnvironment` never initializes during camera startup.
   - Validates user-imported `.onnx` models for 4D NCHW (`[1/-1, 3, H, W]`), `FLOAT32` tensors, RGB `[0..1]` normalization, and `2×`–`4×` scale factors before executing tiled inference.
   - **No neural network weights are bundled** with LUMORA. Shows **"AI model not installed"** when no compatible model is imported.
 
@@ -172,7 +173,7 @@ LUMORA/
 │   └── ui/              # Jetpack Compose Material 3 viewfinder, Pro sheet, Color Studio, Gallery, Settings
 ├── lumora_engine/       # Rust computational photography crate (color/, image/, ffi/)
 ├── scripts/             # Android NDK cross-compilation helper (build_rust_android.sh)
-├── docs/                # Release/signing documentation & future device screenshots
+├── docs/                # Performance audit (PERFORMANCE_AUDIT.md), release guide & future screenshots
 └── .github/workflows/   # Automated Android CI (+ testing prerelease) & signed Stable Release workflows
 ```
 

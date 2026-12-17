@@ -200,19 +200,20 @@ class DeviceCapabilityManager(private val context: Context) {
     ): List<LensOption> {
         val options = mutableListOf<LensOption>()
         val mainFocal = sensor?.supportedFocalLengthsMm?.firstOrNull()
-        val hasMultiPhysical = (sensor?.physicalFocalLengthsMm?.size ?: 0) >= 2 ||
-            (sensor?.physicalCameraIds?.size ?: 0) >= 2
+        val physicalFocals = sensor?.physicalFocalLengthsMm.orEmpty()
+        val hasMultiPhysical = physicalFocals.size >= 2 ||
+            (sensor?.supportsLogicalMultiCamera == true && (sensor.physicalCameraIds.size >= 2))
 
         if (minZoom <= 0.65f) {
-            val ultraZoom = ((minZoom * 10f).roundToInt() / 10f).coerceAtLeast(0.5f)
-            val uwFocal = sensor?.physicalFocalLengthsMm?.minOrNull() ?: mainFocal?.let { it * ultraZoom }
+            val ultraZoom = ((minZoom * 10f).roundToInt() / 10f).coerceIn(0.5f, 0.8f)
+            val uwFocal = physicalFocals.minOrNull() ?: mainFocal?.let { it * ultraZoom }
             options.add(
                 LensOption(
                     id = "uw",
                     label = "${ultraZoom}x",
                     zoomRatio = minZoom.coerceAtLeast(0.5f),
                     focalLengthMm = uwFocal,
-                    isPhysicalCamera = sensor?.supportsLogicalMultiCamera == true || minZoom < 0.9f,
+                    isPhysicalCamera = true,
                     zoomKind = ZoomKind.OPTICAL
                 )
             )
@@ -229,36 +230,31 @@ class DeviceCapabilityManager(private val context: Context) {
             )
         )
 
-        if (maxZoom >= 2f) {
-            val has2xOptical = hasMultiPhysical &&
-                (sensor?.physicalFocalLengthsMm?.any { mainFocal != null && it >= mainFocal * 1.7f } == true)
-            options.add(
-                LensOption(
-                    id = "tele2x",
-                    label = "2x",
-                    zoomRatio = 2f,
-                    focalLengthMm = mainFocal?.let { it * 2f },
-                    isPhysicalCamera = has2xOptical,
-                    zoomKind = if (has2xOptical) ZoomKind.OPTICAL else ZoomKind.DIGITAL
-                )
-            )
-        }
-
-        if (maxZoom >= 4.5f) {
-            val teleZoom = if (maxZoom >= 5f) 5f else 3f
-            val hasTeleOptical = sensor?.physicalFocalLengthsMm?.any {
-                mainFocal != null && it >= mainFocal * (teleZoom * 0.78f)
-            } == true
-            options.add(
-                LensOption(
-                    id = "teleHigh",
-                    label = "${teleZoom.toInt()}x",
-                    zoomRatio = teleZoom,
-                    focalLengthMm = mainFocal?.let { it * teleZoom },
-                    isPhysicalCamera = hasTeleOptical,
-                    zoomKind = if (hasTeleOptical) ZoomKind.OPTICAL else ZoomKind.DIGITAL
-                )
-            )
+        // Expose 2x / 3x / 5x lens buttons ONLY when backed by real physical telephoto focal lengths
+        if (hasMultiPhysical && mainFocal != null && mainFocal > 0f) {
+            val teleFocals = physicalFocals.filter { it >= mainFocal * 1.75f }.sorted()
+            val addedRatios = mutableListOf(1f)
+            for (tf in teleFocals) {
+                val rawRatio = tf / mainFocal
+                val snapped = when {
+                    rawRatio < 2.4f -> 2f
+                    rawRatio < 4.0f -> 3f
+                    else -> 5f
+                }
+                if (snapped <= maxZoom + 0.05f && addedRatios.none { abs(it - snapped) < 0.4f }) {
+                    addedRatios.add(snapped)
+                    options.add(
+                        LensOption(
+                            id = "tele_${snapped.toInt()}x",
+                            label = "${snapped.toInt()}x",
+                            zoomRatio = snapped.coerceAtMost(maxZoom),
+                            focalLengthMm = tf,
+                            isPhysicalCamera = true,
+                            zoomKind = ZoomKind.OPTICAL
+                        )
+                    )
+                }
+            }
         }
 
         return options

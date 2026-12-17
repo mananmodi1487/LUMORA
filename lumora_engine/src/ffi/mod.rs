@@ -3,7 +3,7 @@ use jni::sys::{jboolean, jfloat, jint, jstring, JNI_TRUE};
 use jni::JNIEnv;
 
 use crate::color::{
-    compute_adaptive_natural_params, compute_preview_color_matrix, process_argb_buffer,
+    compute_adaptive_natural_params, compute_preview_color_matrix, process_argb_buffer_in_place,
     ColorGradeConfig, CurvePoint, HslAdjustment, ProfileKind, RgbCurves,
 };
 use crate::image::{analyze_image_stats, ImageStatsResult};
@@ -13,7 +13,7 @@ pub extern "system" fn Java_io_github_mananmodi1487_lumora_processing_LumoraJniB
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    env.new_string("lumora_engine Rust JNI v0.2.0")
+    env.new_string("lumora_engine Rust JNI v0.3.0")
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())
 }
@@ -94,8 +94,8 @@ pub extern "system" fn Java_io_github_mananmodi1487_lumora_processing_LumoraJniB
     let cfg = decode_config(&mut env, &params_array, &hsl_array, &curves_array);
     let stats_opt = decode_optional_stats(&mut env, &optional_stats);
 
-    let processed = process_argb_buffer(
-        &src,
+    process_argb_buffer_in_place(
+        &mut src,
         width.max(0) as usize,
         height.max(0) as usize,
         &cfg,
@@ -103,9 +103,9 @@ pub extern "system" fn Java_io_github_mananmodi1487_lumora_processing_LumoraJniB
     );
 
     let out = env
-        .new_int_array(processed.len() as i32)
+        .new_int_array(src.len() as i32)
         .expect("Failed to allocate ARGB output array");
-    let _ = env.set_int_array_region(&out, 0, &processed);
+    let _ = env.set_int_array_region(&out, 0, &src);
     out
 }
 

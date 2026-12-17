@@ -55,6 +55,12 @@ data class SuperResOutput(
 class MultiFrameSuperResEngine(
     private val memoryBudgetManager: MemoryBudgetManager = MemoryBudgetManager()
 ) {
+    private val moonScratchLock = Any()
+    private var scratchLuma = FloatArray(0)
+    private var scratchVisited = BooleanArray(0)
+    private var scratchQueue = IntArray(0)
+    private var scratchInComp = BooleanArray(0)
+    private var scratchBestComp = IntArray(0)
 
     /**
      * Evaluates a scene proxy for a genuine lunar disc candidate using:
@@ -63,13 +69,15 @@ class MultiFrameSuperResEngine(
      * - Circularity & aspect compactness
      * - Perimeter boundary edge gradient consistency
      * - Disc-to-sky-ring contrast & dark sky background fraction
+     *
+     * Reuses preallocated scratch arrays across analyzer ticks to eliminate per-frame heap churn.
      */
     fun detectMoonSceneCandidate(
         pixels: IntArray,
         width: Int,
         height: Int,
         stats: ImageStats
-    ): MoonDetectionResult {
+    ): MoonDetectionResult = synchronized(moonScratchLock) {
         if (pixels.isEmpty() || width < 16 || height < 16) {
             return MoonDetectionResult(false, 0f, reason = "Frame too small")
         }
@@ -80,7 +88,22 @@ class MultiFrameSuperResEngine(
         }
 
         val totalPixels = width * height
-        val luma = FloatArray(totalPixels)
+        if (scratchLuma.size < totalPixels) {
+            scratchLuma = FloatArray(totalPixels)
+            scratchVisited = BooleanArray(totalPixels)
+            scratchQueue = IntArray(totalPixels)
+            scratchInComp = BooleanArray(totalPixels)
+            scratchBestComp = IntArray(totalPixels)
+        } else {
+            Arrays.fill(scratchVisited, 0, totalPixels, false)
+            Arrays.fill(scratchInComp, 0, totalPixels, false)
+        }
+        val luma = scratchLuma
+        val visited = scratchVisited
+        val queue = scratchQueue
+        val inComp = scratchInComp
+        val bestComp = scratchBestComp
+
         var peakLuma = 0f
         for (i in 0 until totalPixels) {
             val px = pixels[i]
@@ -97,8 +120,6 @@ class MultiFrameSuperResEngine(
         }
 
         val threshold = max(0.50f, peakLuma * 0.58f)
-        val visited = BooleanArray(totalPixels)
-        val queue = IntArray(totalPixels)
 
         var bestArea = 0
         var bestSumX = 0L
@@ -108,7 +129,7 @@ class MultiFrameSuperResEngine(
         var bestMinY = height
         var bestMaxY = 0
         var bestLumaSum = 0.0
-        var bestPixels: IntArray? = null
+        var bestCount = 0
 
         for (start in 0 until totalPixels) {
             if (visited[start] || luma[start] < threshold) continue
@@ -166,11 +187,14 @@ class MultiFrameSuperResEngine(
                 bestMinY = minY
                 bestMaxY = maxY
                 bestLumaSum = lSum
-                bestPixels = queue.copyOfRange(0, tail)
+                bestCount = tail
+                System.arraycopy(queue, 0, bestComp, 0, tail)
             }
         }
 
-        val comp = bestPixels ?: return MoonDetectionResult(false, 0f, reason = "No compact disc candidate")
+        if (bestCount == 0 || bestArea == 0) {
+            return MoonDetectionResult(false, 0f, reason = "No compact disc candidate")
+        }
         val areaRatio = bestArea.toFloat() / totalPixels.toFloat()
         if (areaRatio < 0.0012f || areaRatio > 0.28f) {
             return MoonDetectionResult(
@@ -187,10 +211,10 @@ class MultiFrameSuperResEngine(
         val bh = (bestMaxY - bestMinY + 1).coerceAtLeast(1)
         val bboxAspect = min(bw, bh).toFloat() / max(bw, bh).toFloat()
 
-        // Mark component membership for fast boundary & sky-ring checks
-        val inComp = BooleanArray(totalPixels)
+        // Mark component membership using reused scratch array
         var maxRadius = 1f
-        for (idx in comp) {
+        for (i in 0 until bestCount) {
+            val idx = bestComp[i]
             inComp[idx] = true
             val px = idx % width
             val py = idx / width
@@ -208,7 +232,8 @@ class MultiFrameSuperResEngine(
         var boundaryCount = 0
         var strongEdgeCount = 0
         var edgeGradSum = 0f
-        for (idx in comp) {
+        for (i in 0 until bestCount) {
+            val idx = bestComp[i]
             val x = idx % width
             val y = idx / width
             if (x == 0 || x == width - 1 || y == 0 || y == height - 1) continue
@@ -702,7 +727,12 @@ class MultiFrameSuperResEngine(
         }
 
         // Cap simultaneously decoded input frames according to MemoryBudgetManager
-        val decodeCap = min(inlierIndices.size, if (snap.ramTier == DeviceRamTier.LOW) 4 else 8)
+        val ramCap = when (snap.ramTier) {
+            DeviceRamTier.LOW -> 3
+            DeviceRamTier.STANDARD -> 6
+            DeviceRamTier.HIGH -> 8
+        }
+        val decodeCap = min(inlierIndices.size, ramCap)
         val selectedPayloads = inlierIndices.take(decodeCap).map { cappedPayloads[it] }
         val decodedInliers = ArrayList<Bitmap>(selectedPayloads.size)
         try {
