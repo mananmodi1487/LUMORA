@@ -13,6 +13,7 @@ import io.github.mananmodi1487.lumora.processing.LookThumbnailGenerator
 import io.github.mananmodi1487.lumora.processing.LumoraProcessingEngine
 import io.github.mananmodi1487.lumora.processing.MemoryBudgetManager
 import io.github.mananmodi1487.lumora.processing.MultiFrameSuperResEngine
+import io.github.mananmodi1487.lumora.processing.PortraitSegmentationEngine
 import io.github.mananmodi1487.lumora.processing.RustLumoraProcessingEngine
 
 class LumoraAppContainer(context: Context) {
@@ -20,6 +21,7 @@ class LumoraAppContainer(context: Context) {
 
     val memoryBudgetManager: MemoryBudgetManager = MemoryBudgetManager(appContext)
     val processingEngine: LumoraProcessingEngine = RustLumoraProcessingEngine()
+    val portraitSegmentationEngine: PortraitSegmentationEngine by lazy { PortraitSegmentationEngine() }
     val lookThumbnailGenerator: LookThumbnailGenerator = LookThumbnailGenerator(processingEngine)
     val nightBurstEngine: MultiFrameSuperResEngine = MultiFrameSuperResEngine(memoryBudgetManager)
     val liveFrameAnalyzer: LiveFrameAnalyzer = LiveFrameAnalyzer(processingEngine, nightBurstEngine)
@@ -32,7 +34,8 @@ class LumoraAppContainer(context: Context) {
         context = appContext,
         dao = database.lumoraDao(),
         engine = processingEngine,
-        nightBurstEngine = nightBurstEngine
+        nightBurstEngine = nightBurstEngine,
+        portraitSegmentationEngine = portraitSegmentationEngine
     )
     val cameraController: LumoraCameraController = LumoraCameraController(
         context = appContext,

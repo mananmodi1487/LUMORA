@@ -11,6 +11,7 @@ LUMORA is built on a **local-first, zero-telemetry** architecture.
 - **No analytics or crash SDKs:** LUMORA contains zero advertising SDKs, zero tracking pixels, zero Firebase analytics, and zero third-party telemetry.
 - **No user accounts:** No registration, sign-in, or cloud backend is required or present.
 - **No Gemini / cloud AI calls:** `.env.example` keeps `GEMINI_API_KEY` disabled so no cloud AI credentials are packaged in the APK.
+- **Bundled offline Portrait Segmentation:** Portrait Studio uses `com.google.mlkit:segmentation-selfie` with model weights (`249 KB` `.tflite`) and MediaPipe native runtime (`libxeno_native.so`, ~16–22 MB per ABI) statically bundled inside the APK. Zero runtime model downloads occur, and `tools:node="remove"` strips transitive `INTERNET` / `ACCESS_NETWORK_STATE` permissions during manifest merge.
 
 ## 2. Android Permissions Explained
 

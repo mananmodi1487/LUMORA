@@ -56,6 +56,7 @@ import io.github.mananmodi1487.lumora.R
 import io.github.mananmodi1487.lumora.domain.model.CapturedPhotoItem
 import io.github.mananmodi1487.lumora.domain.model.ColorGradeParams
 import io.github.mananmodi1487.lumora.domain.model.LumoraLooks
+import io.github.mananmodi1487.lumora.domain.model.PortraitEditParams
 import io.github.mananmodi1487.lumora.processing.BitmapProcessingHelper
 import io.github.mananmodi1487.lumora.ui.components.GlassChipButton
 import io.github.mananmodi1487.lumora.ui.components.GlassIconButton
@@ -67,6 +68,7 @@ import io.github.mananmodi1487.lumora.ui.theme.ObsidianBlack
 import io.github.mananmodi1487.lumora.ui.theme.OpticalCyan
 import io.github.mananmodi1487.lumora.ui.theme.OpticalMuted
 import io.github.mananmodi1487.lumora.ui.theme.OpticalSilver
+import io.github.mananmodi1487.lumora.ui.theme.PearlWhite
 import io.github.mananmodi1487.lumora.ui.theme.RecordCrimson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -80,6 +82,7 @@ fun PhotoDetailsScreen(
     container: LumoraAppContainer,
     onBack: () -> Unit,
     onEditPhoto: (String) -> Unit,
+    onEditPortrait: (String) -> Unit = onEditPhoto,
     onDeletePhoto: (CapturedPhotoItem) -> Unit
 ) {
     val context = LocalContext.current
@@ -283,6 +286,30 @@ fun PhotoDetailsScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // Show dedicated Edit in Portrait Studio button for portraits (or any photo user wants to relight)
+            if (!current.isVideo &&
+                (PortraitEditParams.isPortraitRecipe(current.editRecipeJson) || current.modeUsed.equals("Portrait", ignoreCase = true))
+            ) {
+                Button(
+                    onClick = { onEditPortrait(current.id) },
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PearlWhite,
+                        contentColor = ObsidianBlack
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .height(48.dp)
+                        .testTag("details_edit_portrait_studio_btn")
+                ) {
+                    Text(
+                        text = "Edit in Portrait Studio",
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
 

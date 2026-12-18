@@ -16,9 +16,12 @@ import io.github.mananmodi1487.lumora.domain.model.CapturedPhotoItem
 import io.github.mananmodi1487.lumora.domain.model.ColorGradeParams
 import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
 import io.github.mananmodi1487.lumora.domain.model.ExportQuality
+import io.github.mananmodi1487.lumora.domain.model.PortraitEditParams
 import io.github.mananmodi1487.lumora.processing.BitmapProcessingHelper
 import io.github.mananmodi1487.lumora.processing.LumoraProcessingEngine
 import io.github.mananmodi1487.lumora.processing.MultiFrameSuperResEngine
+import io.github.mananmodi1487.lumora.processing.PortraitLightingEngine
+import io.github.mananmodi1487.lumora.processing.PortraitSegmentationEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -37,7 +40,8 @@ class MediaStorageRepository(
     private val context: Context,
     private val dao: LumoraDao,
     private val engine: LumoraProcessingEngine,
-    private val nightBurstEngine: MultiFrameSuperResEngine = MultiFrameSuperResEngine()
+    private val nightBurstEngine: MultiFrameSuperResEngine = MultiFrameSuperResEngine(),
+    private val portraitSegmentationEngine: PortraitSegmentationEngine = PortraitSegmentationEngine()
 ) {
     private val originalsDir: File by lazy {
         File(context.filesDir, "originals").apply { mkdirs() }
@@ -228,6 +232,149 @@ class MediaStorageRepository(
         )
         dao.upsertMedia(item.toEntity())
         item
+    }
+
+    /**
+     * Portrait Studio capture pipeline:
+     * - ALWAYS preserves the unmodified original JPEG locally so lighting/depth/aperture remain re-editable.
+     * - Uses bundled offline ML Kit Selfie Segmentation (SINGLE_IMAGE_MODE) when OEM bokeh wasn't applied.
+     * - Applies selected Portrait Lighting preset, depth blur, rim light, exposure balance, and optional crop.
+     */
+    suspend fun processAndSavePortraitPhoto(
+        jpegBytes: ByteArray,
+        rotationDegrees: Int,
+        mirrorHorizontally: Boolean,
+        portraitParams: PortraitEditParams,
+        usedOemBokeh: Boolean,
+        exportQuality: ExportQuality,
+        thermalBalanced: Boolean,
+        liveIso: Int?,
+        liveShutterNs: Long?,
+        focalLengthMm: Float?,
+        zoomUsed: Float = 1f,
+        isDigitalZoom: Boolean = false
+    ): CapturedPhotoItem = withContext(Dispatchers.Default) {
+        val id = UUID.randomUUID().toString()
+        val timestamp = System.currentTimeMillis()
+        val dateStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timestamp))
+        val displayName = "LUMORA_PORTRAIT_${dateStamp}.jpg"
+
+        val maxSide = computeThermalCap(thermalBalanced, defaultMax = 4096)
+        val rawDecoded = BitmapProcessingHelper.decodeSampledBitmap(jpegBytes, maxSide)
+            ?: throw IllegalStateException("Unable to decode portrait JPEG image")
+
+        val orientedOriginal = applyOrientationAndMirror(rawDecoded, rotationDegrees, mirrorHorizontally)
+        if (orientedOriginal !== rawDecoded) rawDecoded.recycle()
+
+        // Always store unmodified original so user can re-edit lighting/aperture/crop in Portrait Studio
+        val origFile = File(originalsDir, "${id}_orig.jpg")
+        FileOutputStream(origFile).use { out ->
+            orientedOriginal.compress(Bitmap.CompressFormat.JPEG, 96, out)
+        }
+
+        val (parsedIso, parsedShutter, parsedFocal) = parseExifTelemetry(
+            jpegBytes, liveIso, liveShutterNs, focalLengthMm
+        )
+
+        val mask = if (!usedOemBokeh) {
+            portraitSegmentationEngine.segmentStillImage(orientedOriginal)
+        } else {
+            null
+        }
+
+        // If OEM bokeh already blurred the hardware capture, avoid double-blurring the background
+        val effectiveParams = if (usedOemBokeh) {
+            portraitParams.copy(blurIntensity = 0f)
+        } else {
+            portraitParams
+        }
+
+        val rendered = PortraitLightingEngine.renderPortrait(
+            source = orientedOriginal,
+            mask = mask,
+            params = effectiveParams,
+            applyCrop = true
+        )
+
+        val uri = saveBitmapToMediaStore(rendered, displayName, exportQuality.jpegQuality.coerceAtLeast(95))
+        val outW = rendered.width
+        val outH = rendered.height
+        if (rendered !== orientedOriginal && !rendered.isRecycled) rendered.recycle()
+        if (!orientedOriginal.isRecycled) orientedOriginal.recycle()
+
+        val methodLabel = when {
+            usedOemBokeh -> "OEM Bokeh Extension"
+            mask != null -> "ML Kit Selfie Segmentation"
+            else -> "Portrait Lighting"
+        }
+
+        val item = CapturedPhotoItem(
+            id = id,
+            mediaStoreUri = uri.toString(),
+            originalBackupPath = origFile.absolutePath,
+            displayName = displayName,
+            timestampMs = timestamp,
+            width = outW,
+            height = outH,
+            profileId = portraitParams.preset.id,
+            profileName = portraitParams.preset.displayName,
+            profileIntensity = portraitParams.effectIntensity,
+            modeUsed = CameraMode.PORTRAIT.label,
+            iso = parsedIso,
+            shutterSpeedNs = parsedShutter,
+            focalLengthMm = parsedFocal,
+            isVideo = false,
+            editRecipeJson = portraitParams.toJson(),
+            superResMethod = methodLabel,
+            zoomUsed = zoomUsed,
+            isDigitalZoom = isDigitalZoom
+        )
+        dao.upsertMedia(item.toEntity())
+        item
+    }
+
+    /**
+     * Non-destructively exports an edited portrait from its preserved original JPEG + cached mask,
+     * persisting the full [PortraitEditParams] JSON so future re-edits remain accurate.
+     */
+    suspend fun exportEditedPortrait(
+        sourceItem: CapturedPhotoItem,
+        originalBitmap: Bitmap,
+        mask: io.github.mananmodi1487.lumora.processing.SubjectMask?,
+        params: PortraitEditParams,
+        exportQuality: ExportQuality
+    ): CapturedPhotoItem = withContext(Dispatchers.Default) {
+        val rendered = PortraitLightingEngine.renderPortrait(
+            source = originalBitmap,
+            mask = mask,
+            params = params,
+            applyCrop = true
+        )
+        val timestamp = System.currentTimeMillis()
+        val dateStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timestamp))
+        val displayName = "LUMORA_PORTRAIT_EDIT_${dateStamp}.jpg"
+        val outUri = saveBitmapToMediaStore(rendered, displayName, exportQuality.jpegQuality.coerceAtLeast(95))
+        val outW = rendered.width
+        val outH = rendered.height
+        if (rendered !== originalBitmap && !rendered.isRecycled) rendered.recycle()
+
+        val newItem = sourceItem.copy(
+            id = UUID.randomUUID().toString(),
+            mediaStoreUri = outUri.toString(),
+            originalBackupPath = sourceItem.originalBackupPath,
+            displayName = displayName,
+            timestampMs = timestamp,
+            width = outW,
+            height = outH,
+            profileId = params.preset.id,
+            profileName = params.preset.displayName,
+            profileIntensity = params.effectIntensity,
+            modeUsed = CameraMode.PORTRAIT.label,
+            editRecipeJson = params.toJson(),
+            superResMethod = if (mask != null) "Portrait Studio (Offline)" else "Portrait Lighting"
+        )
+        dao.upsertMedia(newItem.toEntity())
+        newItem
     }
 
     suspend fun saveRecordedVideoEntry(

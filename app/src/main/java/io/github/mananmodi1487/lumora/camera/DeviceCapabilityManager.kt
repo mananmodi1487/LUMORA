@@ -91,6 +91,15 @@ class DeviceCapabilityManager(private val context: Context) {
         } else {
             false
         }
+        val supportsDepthOutput = capabilities.contains(
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT
+        )
+        val availableApertures = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)
+            ?.toList()
+            ?.filter { it > 0f }
+            ?.distinct()
+            ?.sorted()
+            ?: emptyList()
 
         val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
         val exposureRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
@@ -215,7 +224,9 @@ class DeviceCapabilityManager(private val context: Context) {
             evStep = evStep,
             minZoomRatio = resolvedMinZoom,
             maxZoomRatio = resolvedMaxZoom,
-            maxDigitalZoom = maxDigitalZoom
+            maxDigitalZoom = maxDigitalZoom,
+            supportsDepthOutput = supportsDepthOutput,
+            availableApertures = availableApertures
         )
     }
 

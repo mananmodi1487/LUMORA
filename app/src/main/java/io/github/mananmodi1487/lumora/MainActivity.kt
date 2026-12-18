@@ -20,9 +20,12 @@ import io.github.mananmodi1487.lumora.ui.screens.CustomProfileManagerScreen
 import io.github.mananmodi1487.lumora.ui.screens.DeviceCapabilitiesScreen
 import io.github.mananmodi1487.lumora.ui.screens.GalleryScreen
 import io.github.mananmodi1487.lumora.ui.screens.LooksScreen
+import io.github.mananmodi1487.lumora.ui.screens.NightCameraScreen
 import io.github.mananmodi1487.lumora.ui.screens.PhotoCameraScreen
 import io.github.mananmodi1487.lumora.ui.screens.PhotoDetailsScreen
 import io.github.mananmodi1487.lumora.ui.screens.PhotoEditorScreen
+import io.github.mananmodi1487.lumora.ui.screens.PortraitCameraScreen
+import io.github.mananmodi1487.lumora.ui.screens.PortraitEditorScreen
 import io.github.mananmodi1487.lumora.ui.screens.ProCameraScreen
 import io.github.mananmodi1487.lumora.ui.screens.VideoCameraScreen
 import io.github.mananmodi1487.lumora.ui.theme.LumoraCameraTheme
@@ -31,18 +34,22 @@ import io.github.mananmodi1487.lumora.ui.viewmodel.EditorViewModel
 
 object LumoraRoutes {
     const val PHOTO = "photo"
+    const val PORTRAIT = "portrait"
+    const val NIGHT = "night"
     const val VIDEO = "video"
     const val LOOKS = "looks"
     const val PRO = "pro"
     const val GALLERY = "gallery"
     const val PHOTO_DETAILS = "photo_details/{photoId}"
     const val PHOTO_EDITOR = "photo_editor/{photoId}"
+    const val PORTRAIT_EDITOR = "portrait_editor/{photoId}"
     const val PROFILES = "profiles"
     const val SETTINGS = "settings"
     const val CAPABILITIES = "capabilities"
 
     fun details(photoId: String) = "photo_details/${Uri.encode(photoId)}"
     fun editor(photoId: String) = "photo_editor/${Uri.encode(photoId)}"
+    fun portraitEditor(photoId: String) = "portrait_editor/${Uri.encode(photoId)}"
 }
 
 class MainActivity : ComponentActivity() {
@@ -77,9 +84,30 @@ fun LumoraAppNavHost(container: LumoraAppContainer) {
         composable(LumoraRoutes.PHOTO) {
             PhotoCameraScreen(
                 viewModel = cameraViewModel,
+                onOpenPortrait = { navController.navigate(LumoraRoutes.PORTRAIT) },
+                onOpenNight = { navController.navigate(LumoraRoutes.NIGHT) },
                 onOpenVideo = { navController.navigate(LumoraRoutes.VIDEO) },
                 onOpenLooks = { navController.navigate(LumoraRoutes.LOOKS) },
                 onOpenPro = { navController.navigate(LumoraRoutes.PRO) },
+                onOpenGallery = { navController.navigate(LumoraRoutes.GALLERY) },
+                onOpenSettings = { navController.navigate(LumoraRoutes.SETTINGS) }
+            )
+        }
+
+        composable(LumoraRoutes.PORTRAIT) {
+            PortraitCameraScreen(
+                viewModel = cameraViewModel,
+                onBackToPhoto = { navController.popBackStack() },
+                onOpenPortraitEditor = { id -> navController.navigate(LumoraRoutes.portraitEditor(id)) },
+                onOpenGallery = { navController.navigate(LumoraRoutes.GALLERY) },
+                onOpenSettings = { navController.navigate(LumoraRoutes.SETTINGS) }
+            )
+        }
+
+        composable(LumoraRoutes.NIGHT) {
+            NightCameraScreen(
+                viewModel = cameraViewModel,
+                onBackToPhoto = { navController.popBackStack() },
                 onOpenGallery = { navController.navigate(LumoraRoutes.GALLERY) },
                 onOpenSettings = { navController.navigate(LumoraRoutes.SETTINGS) }
             )
@@ -133,10 +161,28 @@ fun LumoraAppNavHost(container: LumoraAppContainer) {
                 container = container,
                 onBack = { navController.popBackStack() },
                 onEditPhoto = { id -> navController.navigate(LumoraRoutes.editor(id)) },
+                onEditPortrait = { id -> navController.navigate(LumoraRoutes.portraitEditor(id)) },
                 onDeletePhoto = { item ->
                     cameraViewModel.deletePhoto(item) {
                         navController.popBackStack()
                     }
+                }
+            )
+        }
+
+        composable(
+            route = LumoraRoutes.PORTRAIT_EDITOR,
+            arguments = listOf(navArgument("photoId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val photoId = Uri.decode(backStackEntry.arguments?.getString("photoId") ?: "")
+            PortraitEditorScreen(
+                photoId = photoId,
+                container = container,
+                exportQuality = settings.exportQuality,
+                onBack = { navController.popBackStack() },
+                onExported = { newId ->
+                    navController.popBackStack()
+                    navController.navigate(LumoraRoutes.details(newId))
                 }
             )
         }

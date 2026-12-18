@@ -48,8 +48,13 @@ data class CameraSensorCapability(
     val evStep: Float,
     val minZoomRatio: Float = 1f,
     val maxZoomRatio: Float = 4f,
-    val maxDigitalZoom: Float = 4f
+    val maxDigitalZoom: Float = 4f,
+    val supportsDepthOutput: Boolean = false,
+    val availableApertures: List<Float> = emptyList()
 ) {
+    val supportsAdjustableAperture: Boolean
+        get() = availableApertures.size >= 2
+
     val supportsTorchStrength: Boolean
         get() = supportsFlash && maxTorchStrengthLevel > 1
 
@@ -76,6 +81,7 @@ data class DeviceCameraCapabilities(
     val frontCamera: CameraSensorCapability? = null,
     val totalRamMb: Long = 4096L,
     val ramTier: DeviceRamTier = DeviceRamTier.STANDARD,
+    val extensions: CameraExtensionCapabilities = CameraExtensionCapabilities(),
     val detectedAtMs: Long = 0L
 ) {
     fun forFacing(isFront: Boolean): CameraSensorCapability? =

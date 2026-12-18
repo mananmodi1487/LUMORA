@@ -97,6 +97,24 @@ fun DeviceCapabilitiesScreen(
                         LabeledMetricRow("Everyday Photo Pipeline", "Single-frame ~12 MP binned output, JPEG 95 (fast latency)")
                         LabeledMetricRow("Pro High Resolution", "Opt-in max sensor resolution on Pro screen")
                         LabeledMetricRow("Night Mode Burst", "Bounded 4-frame 1× exposure alignment (on-device)")
+                        LabeledMetricRow("CameraX Version", "1.6.2 (core, camera2, lifecycle, view, video, extensions)")
+                        LabeledMetricRow("Portrait Segmentation", "ML Kit Selfie Segmentation (bundled offline .tflite + native runtime)")
+                        val ext = capabilities.extensions
+                        LabeledMetricRow(
+                            "OEM Bokeh Extension",
+                            when {
+                                !ext.probed -> "Probing…"
+                                ext.bokehBackSupported && ext.bokehFrontSupported -> "Back & Front supported"
+                                ext.bokehBackSupported -> "Back camera supported"
+                                ext.bokehFrontSupported -> "Front camera supported"
+                                else -> "Not reported (using offline fallback)"
+                            }
+                        )
+                        LabeledMetricRow(
+                            "OEM Night / HDR Ext.",
+                            if (!ext.probed) "Probing…"
+                            else "Night: ${if (ext.nightBackSupported) "Yes" else "No"} · HDR: ${if (ext.hdrBackSupported) "Yes" else "No"} · Auto: ${if (ext.autoBackSupported) "Yes" else "No"}"
+                        )
                         LabeledMetricRow("Device Memory", "${capabilities.totalRamMb} MB · ${capabilities.ramTier.label}")
                     }
                 }
@@ -158,6 +176,15 @@ fun DeviceCapabilitiesScreen(
                             )
                             LabeledMetricRow("Optical Stabilization (OIS)", if (sensor.supportsOis) "Supported" else "Not reported")
                             LabeledMetricRow("Video Stabilization", if (sensor.supportsVideoStabilization) "Supported" else "Not reported")
+                            LabeledMetricRow("Depth Output", if (sensor.supportsDepthOutput) "DEPTH_OUTPUT supported" else "Not reported")
+                            LabeledMetricRow(
+                                "Aperture Control",
+                                if (sensor.supportsAdjustableAperture) {
+                                    "Hardware adjustable (${sensor.availableApertures.joinToString { "f/$it" }})"
+                                } else {
+                                    "Fixed aperture (Portrait uses Simulated f-stops)"
+                                }
+                            )
                             LabeledMetricRow(
                                 "Logical Multi-Camera",
                                 if (sensor.supportsLogicalMultiCamera) {

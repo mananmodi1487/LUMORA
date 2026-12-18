@@ -69,7 +69,7 @@ import io.github.mananmodi1487.lumora.domain.model.TimerOption
 import io.github.mananmodi1487.lumora.domain.model.ZoomKind
 import io.github.mananmodi1487.lumora.ui.components.CameraPermissionScreen
 import io.github.mananmodi1487.lumora.ui.components.CameraPreviewHost
-import io.github.mananmodi1487.lumora.ui.components.CameraZoomBar
+import io.github.mananmodi1487.lumora.ui.components.CircularZoomControl
 import io.github.mananmodi1487.lumora.ui.components.DebugDiagnosticsOverlay
 import io.github.mananmodi1487.lumora.ui.components.GalleryThumbButton
 import io.github.mananmodi1487.lumora.ui.components.GlassIconButton
@@ -87,6 +87,8 @@ import io.github.mananmodi1487.lumora.ui.viewmodel.CameraViewModel
 @Composable
 fun PhotoCameraScreen(
     viewModel: CameraViewModel,
+    onOpenPortrait: () -> Unit,
+    onOpenNight: () -> Unit,
     onOpenVideo: () -> Unit,
     onOpenLooks: () -> Unit,
     onOpenPro: () -> Unit,
@@ -113,11 +115,7 @@ fun PhotoCameraScreen(
 
     LaunchedEffect(previewView) {
         val pv = previewView ?: return@LaunchedEffect
-        val targetMode = when (uiState.cameraMode) {
-            CameraMode.PORTRAIT, CameraMode.NIGHT, CameraMode.PHOTO -> uiState.cameraMode
-            else -> CameraMode.PHOTO
-        }
-        viewModel.setCameraMode(targetMode, lifecycleOwner, pv)
+        viewModel.setCameraMode(CameraMode.PHOTO, lifecycleOwner, pv)
     }
 
     DisposableEffect(Unit) {
@@ -320,7 +318,7 @@ fun PhotoCameraScreen(
             val minZ = minOf(telemetry.zoomMin, activeSensor?.minZoomRatio ?: telemetry.zoomMin).coerceAtLeast(0.4f)
             val maxZ = maxOf(telemetry.zoomMax, activeSensor?.maxZoomRatio ?: telemetry.zoomMax).coerceAtLeast(1f)
 
-            CameraZoomBar(
+            CircularZoomControl(
                 zoomRatio = uiState.zoomRatio,
                 zoomKind = uiState.zoomKind,
                 minZoom = minZ,
@@ -430,10 +428,11 @@ fun PhotoCameraScreen(
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
                             .clickable(role = Role.Tab) {
-                                if (mode == CameraMode.VIDEO) {
-                                    onOpenVideo()
-                                } else {
-                                    previewView?.let { pv -> viewModel.setCameraMode(mode, lifecycleOwner, pv) }
+                                when (mode) {
+                                    CameraMode.PORTRAIT -> onOpenPortrait()
+                                    CameraMode.NIGHT -> onOpenNight()
+                                    CameraMode.VIDEO -> onOpenVideo()
+                                    else -> previewView?.let { pv -> viewModel.setCameraMode(CameraMode.PHOTO, lifecycleOwner, pv) }
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 6.dp)

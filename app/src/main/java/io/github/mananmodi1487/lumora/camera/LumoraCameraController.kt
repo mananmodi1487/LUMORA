@@ -30,6 +30,8 @@ import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Quality
@@ -43,6 +45,7 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import io.github.mananmodi1487.lumora.domain.model.AspectRatioMode
+import io.github.mananmodi1487.lumora.domain.model.CameraExtensionCapabilities
 import io.github.mananmodi1487.lumora.domain.model.CameraMode
 import io.github.mananmodi1487.lumora.domain.model.CapturePriority
 import io.github.mananmodi1487.lumora.domain.model.DeviceRamTier
@@ -98,6 +101,7 @@ class LumoraCameraController(
     private val captureExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     private var cameraProvider: ProcessCameraProvider? = null
+    private var extensionsManager: ExtensionsManager? = null
     private var camera: Camera? = null
     private var preview: Preview? = null
     private var imageCapture: ImageCapture? = null
@@ -105,6 +109,9 @@ class LumoraCameraController(
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
     private val burstCancelFlag = AtomicBoolean(false)
+
+    private val _extensions = MutableStateFlow(CameraExtensionCapabilities())
+    val extensions: StateFlow<CameraExtensionCapabilities> = _extensions.asStateFlow()
 
     private val _telemetry = MutableStateFlow(LiveExposureTelemetry())
     val telemetry: StateFlow<LiveExposureTelemetry> = _telemetry.asStateFlow()
@@ -148,6 +155,47 @@ class LumoraCameraController(
     @Volatile
     private var lastBoundVideoKey: String? = null
 
+    @Volatile
+    private var lastBoundExtensionMode: Int = ExtensionMode.NONE
+
+    fun probeExtensions(onResult: (CameraExtensionCapabilities) -> Unit = {}) {
+        val providerFuture = ProcessCameraProvider.getInstance(context)
+        providerFuture.addListener({
+            runCatching {
+                val provider = providerFuture.get()
+                cameraProvider = provider
+                val extFuture = ExtensionsManager.getInstanceAsync(context, provider)
+                extFuture.addListener({
+                    runCatching {
+                        val mgr = extFuture.get()
+                        extensionsManager = mgr
+                        val back = CameraSelector.DEFAULT_BACK_CAMERA
+                        val front = CameraSelector.DEFAULT_FRONT_CAMERA
+                        val caps = CameraExtensionCapabilities(
+                            bokehBackSupported = runCatching { mgr.isExtensionAvailable(back, ExtensionMode.BOKEH) }.getOrDefault(false),
+                            bokehFrontSupported = runCatching { mgr.isExtensionAvailable(front, ExtensionMode.BOKEH) }.getOrDefault(false),
+                            hdrBackSupported = runCatching { mgr.isExtensionAvailable(back, ExtensionMode.HDR) }.getOrDefault(false),
+                            nightBackSupported = runCatching { mgr.isExtensionAvailable(back, ExtensionMode.NIGHT) }.getOrDefault(false),
+                            autoBackSupported = runCatching { mgr.isExtensionAvailable(back, ExtensionMode.AUTO) }.getOrDefault(false),
+                            probed = true
+                        )
+                        _extensions.value = caps
+                        onResult(caps)
+                    }.onFailure { err ->
+                        Log.w("LumoraCamera", "Extensions probe failed", err)
+                        val fallback = CameraExtensionCapabilities(probed = true)
+                        _extensions.value = fallback
+                        onResult(fallback)
+                    }
+                }, ContextCompat.getMainExecutor(context))
+            }.onFailure {
+                val fallback = CameraExtensionCapabilities(probed = true)
+                _extensions.value = fallback
+                onResult(fallback)
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
     @OptIn(ExperimentalCamera2Interop::class)
     fun bindCamera(
         lifecycleOwner: LifecycleOwner,
@@ -165,6 +213,8 @@ class LumoraCameraController(
         proJpegQuality: Int = 95,
         enableHistogram: Boolean = false,
         enableFocusPeaking: Boolean = false,
+        useBokehExtension: Boolean = false,
+        useNightExtension: Boolean = false,
         onLiveAnalysis: (LiveAnalysisOutput) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -172,12 +222,18 @@ class LumoraCameraController(
         computeHistogram = enableHistogram
         computeFocusPeaking = enableFocusPeaking && cameraMode != CameraMode.VIDEO
 
-        val shouldBindAnalysis = (cameraMode != CameraMode.VIDEO) &&
+        val shouldBindAnalysis = (cameraMode != CameraMode.VIDEO && cameraMode != CameraMode.PORTRAIT) &&
             (computeHistogram || computeFocusPeaking)
 
         val videoKey = if (cameraMode == CameraMode.VIDEO) {
             "${videoControls.quality.name}_${videoControls.targetFps}_${videoControls.stabilizationEnabled}"
         } else null
+
+        val requestedExtension = when {
+            cameraMode == CameraMode.PORTRAIT && useBokehExtension -> ExtensionMode.BOKEH
+            cameraMode == CameraMode.NIGHT && useNightExtension -> ExtensionMode.NIGHT
+            else -> ExtensionMode.NONE
+        }
 
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
@@ -185,14 +241,30 @@ class LumoraCameraController(
                 val provider = future.get()
                 cameraProvider = provider
 
-                val selector = CameraSelector.Builder()
+                val baseSelector = CameraSelector.Builder()
                     .requireLensFacing(lensFacing)
                     .build()
 
-                if (!provider.hasCamera(selector)) {
+                if (!provider.hasCamera(baseSelector)) {
                     _isBound.value = false
                     onError("Selected camera lens is unavailable on this device.")
                     return@addListener
+                }
+
+                // Resolve optional OEM CameraX Extension selector with graceful fallback
+                val mgr = extensionsManager
+                val resolvedExtensionMode = if (requestedExtension != ExtensionMode.NONE && mgr != null &&
+                    runCatching { mgr.isExtensionAvailable(baseSelector, requestedExtension) }.getOrDefault(false)
+                ) {
+                    requestedExtension
+                } else {
+                    ExtensionMode.NONE
+                }
+                val selector = if (resolvedExtensionMode != ExtensionMode.NONE && mgr != null) {
+                    runCatching { mgr.getExtensionEnabledCameraSelector(baseSelector, resolvedExtensionMode) }
+                        .getOrDefault(baseSelector)
+                } else {
+                    baseSelector
                 }
 
                 // Avoid destructive unbindAll() when only surface re-attachment or control updates are needed
@@ -203,7 +275,8 @@ class LumoraCameraController(
                     lastBoundAspect == aspectRatio &&
                     lastBoundPriority == capturePriority &&
                     lastBoundAnalysis == shouldBindAnalysis &&
-                    lastBoundVideoKey == videoKey
+                    lastBoundVideoKey == videoKey &&
+                    lastBoundExtensionMode == resolvedExtensionMode
 
                 if (samePipeline && preview != null) {
                     preview?.surfaceProvider = previewView.surfaceProvider
@@ -452,6 +525,7 @@ class LumoraCameraController(
                 lastBoundPriority = capturePriority
                 lastBoundAnalysis = shouldBindAnalysis
                 lastBoundVideoKey = videoKey
+                lastBoundExtensionMode = resolvedExtensionMode
 
                 val bindDurationMs = (SystemClock.elapsedRealtime() - bindStartMs).coerceAtLeast(1L)
                 val zoomState = boundCamera.cameraInfo.zoomState.value
