@@ -466,7 +466,7 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     fun clearPortraitLiveOverlay() {
         _livePortraitOverlay.value = null
         portraitDroppedFrames = 0
-        portraitOverlayBuffer.release()
+        portraitOverlayBuffer.detach()
         _portraitState.update { it.copy(liveSubjectDetected = false, liveProcessingMs = 0L, droppedFrames = 0) }
         container.portraitSegmentationEngine.resetTemporalState()
     }

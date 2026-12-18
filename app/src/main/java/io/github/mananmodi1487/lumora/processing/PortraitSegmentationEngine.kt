@@ -303,7 +303,21 @@ class PortraitSegmentationEngine {
 
     private var streamSegmenter: Segmenter? = null
     private var singleSegmenter: Segmenter? = null
+    private val streamLock = Any()
+
+    @Volatile
     private var lastStreamMask: SubjectMask? = null
+
+    // Dedicated single-thread worker so ML Kit mask extraction, mirroring, smoothing,
+    // and edge refinement NEVER execute on the Android Main Thread.
+    private var maskWorkerExecutor: java.util.concurrent.ExecutorService? = null
+
+    // Reusable scratch buffers for zero-churn live STREAM_MODE processing
+    private var scratchRaw: FloatArray = FloatArray(0)
+    private var scratchOriented: FloatArray = FloatArray(0)
+    private var scratchSmoothed: FloatArray = FloatArray(0)
+    private var scratchBlurTemp: FloatArray = FloatArray(0)
+    private var scratchRefined: FloatArray = FloatArray(0)
 
     @Volatile
     var isModelReady: Boolean = true
@@ -313,11 +327,20 @@ class PortraitSegmentationEngine {
     var lastError: String? = null
         private set
 
+    private fun getOrCreateWorkerExecutor(): java.util.concurrent.ExecutorService {
+        val existing = maskWorkerExecutor
+        if (existing != null && !existing.isShutdown) return existing
+        return java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "lumora-portrait-mask").apply { isDaemon = true }
+        }.also { maskWorkerExecutor = it }
+    }
+
     private fun getOrCreateStreamSegmenter(): Segmenter {
         streamSegmenter?.let { return it }
+        // STREAM_MODE uses compact native 256×256 mask for fast live preview (~4.7× less CPU/memory
+        // than raw YUV-sized float readback). Still captures keep enableRawSizeMask() below.
         val options = SelfieSegmenterOptions.Builder()
             .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
-            .enableRawSizeMask()
             .build()
         return Segmentation.getClient(options).also { streamSegmenter = it }
     }
@@ -331,10 +354,20 @@ class PortraitSegmentationEngine {
         return Segmentation.getClient(options).also { singleSegmenter = it }
     }
 
+    private fun ensureScratch(size: Int) {
+        if (scratchRaw.size != size) {
+            scratchRaw = FloatArray(size)
+            scratchOriented = FloatArray(size)
+            scratchSmoothed = FloatArray(size)
+            scratchBlurTemp = FloatArray(size)
+            scratchRefined = FloatArray(size)
+        }
+    }
+
     /**
      * Real-time Portrait preview path fed directly by CameraX YUV `ImageAnalysis`
-     * (`STRATEGY_KEEP_ONLY_LATEST`). Zero `PreviewView.bitmap` readbacks on the main thread.
-     * Guarantees [proxy.close] is ALWAYS invoked in completion/error paths.
+     * (`STRATEGY_KEEP_ONLY_LATEST`). Zero `PreviewView.bitmap` readbacks and zero
+     * main-thread pixel processing. Always invokes [proxy.close] on completion/error.
      */
     @androidx.annotation.OptIn(ExperimentalGetImage::class)
     fun segmentImageProxy(
@@ -369,21 +402,128 @@ class PortraitSegmentationEngine {
             return
         }
 
+        val worker = getOrCreateWorkerExecutor()
+
         segmenter.process(inputImage)
-            .addOnSuccessListener { mask ->
-                val raw = extractSubjectMask(mask.width, mask.height, mask.buffer, t0)
-                val oriented = if (isFrontCamera) MaskRefinement.mirrorHorizontally(raw) else raw
-                val smoothed = MaskRefinement.temporalSmooth(lastStreamMask, oriented, smoothingAlpha = 0.48f)
-                lastStreamMask = smoothed
-                isModelReady = true
-                lastError = null
-                onResult(MaskRefinement.refineEdges(smoothed, edgeSoftness))
+            .addOnSuccessListener(worker) { mask ->
+                val mw = mask.width
+                val mh = mask.height
+                val size = mw * mh
+                if (size <= 0) {
+                    onResult(null)
+                    return@addOnSuccessListener
+                }
+                synchronized(streamLock) {
+                    ensureScratch(size)
+
+                    // Extract directly into reusable scratch buffer
+                    val buf = mask.buffer
+                    buf.rewind()
+                    for (i in 0 until size) {
+                        scratchRaw[i] = if (buf.remaining() >= 4) buf.float.coerceIn(0f, 1f) else 0f
+                    }
+
+                    // Mirror horizontally in-place into scratchOriented for front-camera alignment
+                    val orientedSrc: FloatArray
+                    if (isFrontCamera) {
+                        for (y in 0 until mh) {
+                            val row = y * mw
+                            for (x in 0 until mw) {
+                                scratchOriented[row + (mw - 1 - x)] = scratchRaw[row + x]
+                            }
+                        }
+                        orientedSrc = scratchOriented
+                    } else {
+                        orientedSrc = scratchRaw
+                    }
+
+                    // Temporal EMA smoothing into scratchSmoothed (faster snap on scene cuts)
+                    val prev = lastStreamMask
+                    if (prev != null && prev.width == mw && prev.height == mh) {
+                        var totalDiff = 0f
+                        for (i in 0 until size) {
+                            totalDiff += abs(orientedSrc[i] - prev.alpha[i])
+                        }
+                        val meanDiff = totalDiff / size.coerceAtLeast(1)
+                        val alpha = if (meanDiff > 0.20f) 0.88f else 0.48f
+                        val inv = 1f - alpha
+                        for (i in 0 until size) {
+                            scratchSmoothed[i] = (prev.alpha[i] * inv + orientedSrc[i] * alpha).coerceIn(0f, 1f)
+                        }
+                    } else {
+                        System.arraycopy(orientedSrc, 0, scratchSmoothed, 0, size)
+                    }
+
+                    // Fast separable edge feathering + cubic smoothstep into scratchRefined
+                    val radius = (1 + (edgeSoftness.coerceIn(0f, 1f) * 2.0f).roundToInt()).coerceIn(1, 3)
+                    for (y in 0 until mh) {
+                        val row = y * mw
+                        for (x in 0 until mw) {
+                            var sum = 0f
+                            var count = 0
+                            val x0 = (x - radius).coerceAtLeast(0)
+                            val x1 = (x + radius).coerceAtMost(mw - 1)
+                            for (ix in x0..x1) {
+                                sum += scratchSmoothed[row + ix]
+                                count++
+                            }
+                            scratchBlurTemp[row + x] = sum / count
+                        }
+                    }
+                    val lo = (0.28f - edgeSoftness * 0.14f).coerceIn(0.06f, 0.35f)
+                    val hi = (0.76f + edgeSoftness * 0.16f).coerceIn(0.65f, 0.96f)
+                    val range = (hi - lo).coerceAtLeast(0.05f)
+                    var fg = 0
+                    var certain = 0
+                    for (y in 0 until mh) {
+                        val y0 = (y - radius).coerceAtLeast(0)
+                        val y1 = (y + radius).coerceAtMost(mh - 1)
+                        val row = y * mw
+                        for (x in 0 until mw) {
+                            var sum = 0f
+                            var count = 0
+                            for (iy in y0..y1) {
+                                sum += scratchBlurTemp[iy * mw + x]
+                                count++
+                            }
+                            val t = ((sum / count - lo) / range).coerceIn(0f, 1f)
+                            val v = t * t * (3f - 2f * t)
+                            scratchRefined[row + x] = v
+                            if (v > 0.5f) fg++
+                            if (v <= 0.25f || v >= 0.75f) certain++
+                        }
+                    }
+                    val cov = fg / size.toFloat()
+                    val conf = certain / size.toFloat()
+                    val elapsed = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
+
+                    lastStreamMask = SubjectMask(
+                        width = mw,
+                        height = mh,
+                        alpha = scratchSmoothed,
+                        inferenceMs = elapsed,
+                        subjectCoverage = cov,
+                        edgeConfidence = conf
+                    )
+                    isModelReady = true
+                    lastError = null
+                    onResult(
+                        SubjectMask(
+                            width = mw,
+                            height = mh,
+                            alpha = scratchRefined,
+                            inferenceMs = elapsed,
+                            subjectCoverage = cov,
+                            edgeConfidence = conf
+                        )
+                    )
+                }
             }
-            .addOnFailureListener { err ->
+            .addOnFailureListener(worker) { err ->
                 lastError = err.localizedMessage ?: "Live segmentation failed"
                 onResult(null)
             }
-            .addOnCompleteListener {
+            .addOnCompleteListener(worker) {
                 // Always release the ImageProxy frame strictly after ML Kit finishes reading it
                 proxy.close()
             }
@@ -463,11 +603,20 @@ class PortraitSegmentationEngine {
     }
 
     fun close() {
-        lastStreamMask = null
-        runCatching { streamSegmenter?.close() }
-        runCatching { singleSegmenter?.close() }
-        streamSegmenter = null
-        singleSegmenter = null
+        synchronized(streamLock) {
+            lastStreamMask = null
+            runCatching { streamSegmenter?.close() }
+            runCatching { singleSegmenter?.close() }
+            runCatching { maskWorkerExecutor?.shutdown() }
+            streamSegmenter = null
+            singleSegmenter = null
+            maskWorkerExecutor = null
+            scratchRaw = FloatArray(0)
+            scratchOriented = FloatArray(0)
+            scratchSmoothed = FloatArray(0)
+            scratchBlurTemp = FloatArray(0)
+            scratchRefined = FloatArray(0)
+        }
     }
 
     companion object {

@@ -14,7 +14,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -42,7 +41,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurCircular
 import androidx.compose.material.icons.rounded.Brightness6
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Deblur
 import androidx.compose.material.icons.rounded.FilterBAndW
@@ -55,7 +53,6 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Tonality
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Icon
@@ -116,14 +113,10 @@ import io.github.mananmodi1487.lumora.ui.theme.TitaniumGrey
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Neutral optical icon mapping for each of the 16 original LUMORA Portrait Lighting presets.
@@ -649,7 +642,6 @@ fun CircularZoomControl(
     modifier: Modifier = Modifier
 ) {
     var rulerExpanded by remember { mutableStateOf(false) }
-    var isDraggingRuler by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
@@ -724,16 +716,13 @@ fun CircularZoomControl(
                     .pointerInput(safeMin, safeMax, lensOptions) {
                         detectHorizontalDragGestures(
                             onDragStart = {
-                                isDraggingRuler = true
                                 dragOriginZoom = zoomRatio
                                 dragAccumPx = 0f
                             },
                             onDragEnd = {
-                                isDraggingRuler = false
                                 rulerExpanded = false
                             },
                             onDragCancel = {
-                                isDraggingRuler = false
                                 rulerExpanded = false
                             },
                             onHorizontalDrag = { change, dragAmount ->
@@ -837,17 +826,14 @@ fun CircularZoomControl(
                     detectHorizontalDragGestures(
                         onDragStart = {
                             rulerExpanded = true
-                            isDraggingRuler = true
                             dragOriginZoom = zoomRatio
                             dragAccumPx = 0f
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         },
                         onDragEnd = {
-                            isDraggingRuler = false
                             rulerExpanded = false
                         },
                         onDragCancel = {
-                            isDraggingRuler = false
                             rulerExpanded = false
                         },
                         onHorizontalDrag = { change, dragAmount ->

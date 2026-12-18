@@ -76,6 +76,7 @@ object PortraitLightingEngine {
         private var slotB: Bitmap? = null
         private var useSlotA: Boolean = true
 
+        @Synchronized
         fun acquireAndFill(width: Int, height: Int, writer: (IntArray) -> Unit): Bitmap {
             val needed = width * height
             if (pixelScratch.size != needed) {
@@ -89,7 +90,6 @@ object PortraitLightingEngine {
             ) {
                 candidate
             } else {
-                candidate?.takeIf { !it.isRecycled }?.recycle()
                 Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { created ->
                     if (useSlotA) slotA = created else slotB = created
                 }
@@ -99,6 +99,19 @@ object PortraitLightingEngine {
             return target
         }
 
+        /**
+         * Drops references safely when leaving Portrait mode without recycling a Bitmap
+         * that Compose's RenderThread may still be reading on the current frame.
+         */
+        @Synchronized
+        fun detach() {
+            slotA = null
+            slotB = null
+            pixelScratch = IntArray(0)
+            useSlotA = true
+        }
+
+        @Synchronized
         fun release() {
             runCatching { slotA?.takeIf { !it.isRecycled }?.recycle() }
             runCatching { slotB?.takeIf { !it.isRecycled }?.recycle() }
