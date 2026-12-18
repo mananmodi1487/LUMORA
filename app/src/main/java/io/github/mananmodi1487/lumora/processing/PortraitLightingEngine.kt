@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import io.github.mananmodi1487.lumora.domain.model.PortraitCropRatio
 import io.github.mananmodi1487.lumora.domain.model.PortraitEditParams
-import io.github.mananmodi1487.lumora.domain.model.PortraitLightingPreset
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -14,15 +13,19 @@ import kotlin.math.sqrt
 
 /**
  * Deterministic, subject-aware Portrait Lighting & variable-aperture depth-of-field renderer.
- * Operates strictly on real subject segmentation masks (never fakes cutouts with circles).
- * Preserves realistic skin tones, eye detail, hair edges, and clothing texture.
+ * - Uses edge-aware joint-bilateral guided upsampling against real source image gradients
+ *   so hair, glasses, and shoulders stay crisp.
+ * - Uses fast downsampled two-pass weighted optical bokeh blur scaled proportionally to image
+ *   resolution so 12 MP portraits look creamy and DSLR-like without slow full-res blur loops.
+ * - Gracefully attenuates/disables blur when segmentation confidence is weak.
+ * - Provides an ultra-lightweight translucent overlay renderer for zero-readback live preview.
  */
 object PortraitLightingEngine {
 
     /**
-     * Renders a portrait bitmap using [params] and the refined [mask].
-     * When [mask] is null (no subject detected / segmentation unavailable), applies only honest
-     * global colour/lighting tone without pretending to separate subject and background.
+     * Renders a full-resolution portrait bitmap using [params] and guided refinement of [mask].
+     * When [mask] is null or low confidence, attenuates/disables background blur honestly
+     * without producing ugly cutout halos.
      */
     fun renderPortrait(
         source: Bitmap,
@@ -40,22 +43,103 @@ object PortraitLightingEngine {
         val pixels = IntArray(w * h)
         cropped.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val alphaMask = if (mask != null && mask.width > 0 && mask.height > 0) {
+        val alphaMask: FloatArray?
+        val confidenceScale: Float
+        if (mask != null && mask.width > 0 && mask.height > 0 && mask.hasSubject) {
             val baseMask = if (applyCrop && params.cropRatio != PortraitCropRatio.ORIGINAL) {
                 cropMaskToRatio(mask, source.width, source.height, params.cropRatio)
             } else {
                 mask
             }
-            MaskRefinement.upsampleBilinear(baseMask, w, h)
+            alphaMask = MaskRefinement.guidedUpsample(baseMask, pixels, w, h)
+            confidenceScale = baseMask.confidenceBlurScale
         } else {
-            null
+            alphaMask = null
+            confidenceScale = 0f
         }
 
-        val rendered = renderPixels(pixels, w, h, alphaMask, params)
+        val rendered = renderPixels(pixels, w, h, alphaMask, params, confidenceScale)
         val outBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         outBmp.setPixels(rendered, 0, w, 0, 0, w, h)
         if (cropped !== source && !cropped.isRecycled) cropped.recycle()
         return outBmp
+    }
+
+    /**
+     * Ultra-lightweight translucent overlay bitmap generated purely from the raw-size [mask]
+     * for live Portrait Studio viewfinder preview. Zero `PreviewView.bitmap` readback, zero
+     * full-frame blur on CPU — keeps camera preview locked to smooth hardware SurfaceView FPS!
+     */
+    fun renderLivePreviewOverlay(
+        mask: SubjectMask,
+        params: PortraitEditParams
+    ): Bitmap? {
+        if (!mask.hasSubject || mask.width < 8 || mask.height < 8) return null
+        val mw = mask.width
+        val mh = mask.height
+        val pixels = IntArray(mw * mh)
+        val intensity = params.effectIntensity.coerceIn(0f, 1f)
+        val preset = params.preset
+        val blurHint = (params.effectiveBlurStrength * mask.confidenceBlurScale * 0.28f).coerceIn(0f, 0.34f)
+        val studioBg = preset.studioBackgroundColor?.toInt()
+        val hasStudioBackdrop = studioBg != null
+        val bgBaseR = if (studioBg != null) Color.red(studioBg) else 10
+        val bgBaseG = if (studioBg != null) Color.green(studioBg) else 12
+        val bgBaseB = if (studioBg != null) Color.blue(studioBg) else 16
+        val rimStrength = (preset.defaultRimLight * intensity * 0.38f).coerceIn(0f, 0.45f)
+        val darkenBg = (-params.backgroundExposure * intensity * 0.48f).coerceIn(0f, 0.62f)
+        val bgAlphaMax = if (hasStudioBackdrop) {
+            (0.66f * intensity).coerceIn(0.15f, 0.72f)
+        } else {
+            (blurHint + darkenBg).coerceIn(0f, 0.62f)
+        }
+
+        if (bgAlphaMax < 0.02f && rimStrength < 0.02f) return null
+
+        for (y in 0 until mh) {
+            val row = y * mw
+            val ny = if (mh > 1) y.toFloat() / (mh - 1) else 0.5f
+            for (x in 0 until mw) {
+                val idx = row + x
+                val fg = mask.alpha[idx]
+                val bg = 1f - fg
+                var outR = bgBaseR.toFloat()
+                var outG = bgBaseG.toFloat()
+                var outB = bgBaseB.toFloat()
+                var outA = bg * bgAlphaMax
+
+                // Subtle radial studio depth vignette
+                if (bg > 0.08f) {
+                    val dx = (if (mw > 1) x.toFloat() / (mw - 1) else 0.5f) - 0.5f
+                    val dy = ny - 0.45f
+                    val vig = (0.78f + sqrt(dx * dx + dy * dy) * 0.44f).coerceIn(0.75f, 1.15f)
+                    outA = (outA * vig).coerceIn(0f, 0.78f)
+                }
+
+                // Subtle contour rim highlight along live subject edge
+                if (rimStrength > 0.02f && x in 1 until mw - 1 && y in 1 until mh - 1) {
+                    val gx = mask.alpha[idx + 1] - mask.alpha[idx - 1]
+                    val gy = mask.alpha[idx + mw] - mask.alpha[idx - mw]
+                    val edge = sqrt(gx * gx + gy * gy).coerceIn(0f, 1f)
+                    if (edge > 0.14f && fg > 0.22f) {
+                        val boost = edge * rimStrength * fg
+                        outR = 250f
+                        outG = 248f
+                        outB = 244f
+                        outA = max(outA, boost).coerceIn(0f, 0.55f)
+                    }
+                }
+
+                val ai = (outA * 255f + 0.5f).toInt().coerceIn(0, 255)
+                val ri = outR.toInt().coerceIn(0, 255)
+                val gi = outG.toInt().coerceIn(0, 255)
+                val bi = outB.toInt().coerceIn(0, 255)
+                pixels[idx] = (ai shl 24) or (ri shl 16) or (gi shl 8) or bi
+            }
+        }
+        val bmp = Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(pixels, 0, mw, 0, 0, mw, mh)
+        return bmp
     }
 
     /**
@@ -66,20 +150,20 @@ object PortraitLightingEngine {
         w: Int,
         h: Int,
         alphaMask: FloatArray?,
-        params: PortraitEditParams
+        params: PortraitEditParams,
+        confidenceScale: Float = 1f
     ): IntArray {
         val n = w * h
         val preset = params.preset
         val intensity = params.effectIntensity.coerceIn(0f, 1f)
-        if (intensity <= 0.005f && params.effectiveBlurStrength <= 0.005f) {
+        val effectiveBlur = (params.effectiveBlurStrength * confidenceScale.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        if (intensity <= 0.005f && effectiveBlur <= 0.005f) {
             return srcPixels.copyOf()
         }
 
-        // 1. Background blur pass (weighted strictly against subject mask so hair & face stay razor sharp)
-        val blurStrength = params.effectiveBlurStrength
-        val blurredBg = if (alphaMask != null && blurStrength > 0.02f) {
-            val radius = (1 + (blurStrength * min(w, h) * 0.018f).roundToInt()).coerceIn(1, 18)
-            separableBackgroundBlur(srcPixels, alphaMask, w, h, radius)
+        // 1. Resolution-scaled downsampled optical background blur (creamy bokeh, zero halo bleed)
+        val blurredBg = if (alphaMask != null && effectiveBlur > 0.02f) {
+            downsampledBokehBlur(srcPixels, alphaMask, w, h, effectiveBlur)
         } else {
             null
         }
@@ -101,7 +185,7 @@ object PortraitLightingEngine {
         val shAdj = params.shadowBalance * intensity
         val satMult = (1f + preset.defaultSaturation * intensity).coerceAtLeast(0f)
         val bgDesat = (preset.backgroundDesaturation * intensity).coerceIn(0f, 1f)
-        val rimStrength = (preset.defaultRimLight * intensity).coerceIn(0f, 1f)
+        val rimStrength = (preset.defaultRimLight * intensity * confidenceScale).coerceIn(0f, 1f)
         val dirFalloff = preset.defaultDirectionalFalloff * intensity
         val grainStrength = (preset.defaultGrain * intensity).coerceIn(0f, 0.35f)
         val studioBgArgb = preset.studioBackgroundColor?.toInt()
@@ -118,24 +202,20 @@ object PortraitLightingEngine {
                 val bg = 1f - fg
                 val nx = if (w > 1) x.toFloat() / (w - 1) else 0.5f
 
-                // Source subject RGB & blurred background RGB
                 val sArgb = srcPixels[idx]
                 var sr = ((sArgb shr 16) and 0xFF) / 255f
                 var sg = ((sArgb shr 8) and 0xFF) / 255f
                 var sb = (sArgb and 0xFF) / 255f
 
-                // Subtle directional window/contour falloff across subject frame
                 val dirMult = if (abs(dirFalloff) > 0.01f) {
                     val side = if (dirFalloff > 0f) nx else (1f - nx)
                     (1f + (side - 0.5f) * abs(dirFalloff) * 0.58f).coerceIn(0.62f, 1.32f)
                 } else 1f
 
-                // Subject illumination + warmth
                 sr = (sr * subjEvMult * dirMult * (1f + tempShift * 0.16f)).coerceIn(0f, 1.35f)
                 sg = (sg * subjEvMult * dirMult * (1f + tempShift * 0.03f)).coerceIn(0f, 1.35f)
                 sb = (sb * subjEvMult * dirMult * (1f - tempShift * 0.16f)).coerceIn(0f, 1.35f)
 
-                // Soft highlight diffusion (Soft Glow / Studio / Pastel)
                 if (glowLayer != null && glowStrength > 0.01f) {
                     val gArgb = glowLayer[idx]
                     val gr = ((gArgb shr 16) and 0xFF) / 255f
@@ -148,7 +228,6 @@ object PortraitLightingEngine {
                     sb += gb * bloomAmt
                 }
 
-                // Real mask-gradient rim illumination along subject edges (Dramatic Rim / Contour / Studio)
                 if (alphaMask != null && rimStrength > 0.02f && x in 1 until w - 1 && y in 1 until h - 1) {
                     val gx = alphaMask[idx + 1] - alphaMask[idx - 1]
                     val gy = alphaMask[idx + w] - alphaMask[idx - w]
@@ -161,7 +240,6 @@ object PortraitLightingEngine {
                     }
                 }
 
-                // Tone balance (highlights & shadows + contrast curve)
                 val sLuma = 0.2126f * sr + 0.7152f * sg + 0.0722f * sb
                 val hiWeight = ((sLuma - 0.52f) / 0.48f).coerceIn(0f, 1f)
                 val shWeight = ((0.48f - sLuma) / 0.48f).coerceIn(0f, 1f)
@@ -170,29 +248,24 @@ object PortraitLightingEngine {
                 sg = applyContrast(sg * toneGain, contrast)
                 sb = applyContrast(sb * toneGain, contrast)
 
-                // Saturation / monochrome
                 val subjLumaPost = 0.2126f * sr + 0.7152f * sg + 0.0722f * sb
                 if (preset.isMonochrome) {
-                    val mono = (subjLumaPost * (1f - intensity) + subjLumaPost).coerceIn(0f, 1f)
-                    sr = sr + (mono - sr) * intensity
-                    sg = sg + (mono - sg) * intensity
-                    sb = sb + (mono - sb) * intensity
+                    sr = sr + (subjLumaPost - sr) * intensity
+                    sg = sg + (subjLumaPost - sg) * intensity
+                    sb = sb + (subjLumaPost - sb) * intensity
                 } else {
                     sr = (subjLumaPost + (sr - subjLumaPost) * satMult).coerceIn(0f, 1f)
                     sg = (subjLumaPost + (sg - subjLumaPost) * satMult).coerceIn(0f, 1f)
                     sb = (subjLumaPost + (sb - subjLumaPost) * satMult).coerceIn(0f, 1f)
                 }
 
-                // Background layer
                 val bArgb = blurredBg?.get(idx) ?: sArgb
                 var br = ((bArgb shr 16) and 0xFF) / 255f
                 var bgC = ((bArgb shr 8) and 0xFF) / 255f
                 var bb = (bArgb and 0xFF) / 255f
 
-                if (studioBgArgb != null && alphaMask != null) {
-                    // Studio Stage / Stage Mono / High-Key Mono target backdrop replacement
-                    val blend = (intensity * (1f - fg * 0.05f)).coerceIn(0f, 1f)
-                    // Subtle radial vignette around center subject for natural Stage spotlight feel
+                if (studioBgArgb != null && alphaMask != null && confidenceScale > 0.2f) {
+                    val blend = (intensity * confidenceScale * (1f - fg * 0.05f)).coerceIn(0f, 1f)
                     val dx = nx - 0.5f
                     val dy = ny - 0.44f
                     val dist = sqrt(dx * dx + dy * dy).coerceIn(0f, 1f)
@@ -213,7 +286,6 @@ object PortraitLightingEngine {
                         bgC += (bLuma - bgC) * bgDesat
                         bb += (bLuma - bb) * bgDesat
                     }
-                    // Gentle natural vignette when background exposure is darkened
                     if (params.backgroundExposure < -0.15f) {
                         val dx = nx - 0.5f
                         val dy = ny - 0.46f
@@ -224,12 +296,11 @@ object PortraitLightingEngine {
                     }
                 }
 
-                // Alpha composite subject over background
+                // Natural optical depth falloff around foreground transition band
                 var r = sr * fg + br * bg
                 var g = sg * fg + bgC * bg
                 var b = sb * fg + bb * bg
 
-                // Deterministic fine film grain (Classic Film / Noir / Stage Mono)
                 if (grainStrength > 0.005f) {
                     val hash = (((x * 374761393) xor (y * 668265263)) * 1274126177)
                     val noise = ((hash and 0xFF) / 127.5f - 1f) * grainStrength * 0.14f
@@ -253,23 +324,149 @@ object PortraitLightingEngine {
     }
 
     /**
-     * Separable two-pass background-aware blur that avoids bleeding subject foreground colours
-     * outward into the background (eliminates bright halo ring around dark hair/edges).
+     * Fast resolution-independent optical bokeh blur:
+     * 1. Downsamples background-weighted RGB into a ~480px working buffer (keeps 12 MP stills
+     *    creamy AND dramatically faster than a huge full-res radius loop).
+     * 2. Runs 2 separable background-weighted Gaussian/tent passes so highlights bloom smoothly
+     *    and subject foreground colors never bleed outward as a halo.
+     * 3. Bilinearly upsamples the bokeh buffer back to full resolution.
      */
-    private fun separableBackgroundBlur(
+    private fun downsampledBokehBlur(
         src: IntArray,
         alphaMask: FloatArray,
         w: Int,
         h: Int,
-        radius: Int
+        blurStrength: Float
     ): IntArray {
-        val tempR = FloatArray(w * h)
-        val tempG = FloatArray(w * h)
-        val tempB = FloatArray(w * h)
-        val out = IntArray(w * h)
-        val stride = if (radius > 8) 2 else 1
+        val maxWorkDim = 480
+        val maxDim = max(w, h)
+        val scale = if (maxDim > maxWorkDim) maxWorkDim.toFloat() / maxDim else 1f
+        val dw = (w * scale).roundToInt().coerceIn(8, w)
+        val dh = (h * scale).roundToInt().coerceIn(8, h)
 
-        // Horizontal pass weighting strictly toward background pixels
+        val dR = FloatArray(dw * dh)
+        val dG = FloatArray(dw * dh)
+        val dB = FloatArray(dw * dh)
+        val dW = FloatArray(dw * dh)
+
+        // Box-downsample premultiplied by background weight
+        val xRatio = w.toFloat() / dw
+        val yRatio = h.toFloat() / dh
+        for (dy in 0 until dh) {
+            val y0 = (dy * yRatio).toInt().coerceIn(0, h - 1)
+            val y1 = min(h, ((dy + 1) * yRatio).roundToInt().coerceAtLeast(y0 + 1))
+            val dRow = dy * dw
+            for (dx in 0 until dw) {
+                val x0 = (dx * xRatio).toInt().coerceIn(0, w - 1)
+                val x1 = min(w, ((dx + 1) * xRatio).roundToInt().coerceAtLeast(x0 + 1))
+                var sr = 0f
+                var sg = 0f
+                var sb = 0f
+                var sw = 0f
+                var fallbackR = 0f
+                var fallbackG = 0f
+                var fallbackB = 0f
+                var cnt = 0
+                for (sy in y0 until y1) {
+                    val sRow = sy * w
+                    for (sx in x0 until x1) {
+                        val idx = sRow + sx
+                        val p = src[idx]
+                        val r = ((p shr 16) and 0xFF).toFloat()
+                        val g = ((p shr 8) and 0xFF).toFloat()
+                        val b = (p and 0xFF).toFloat()
+                        val bgW = (1.0f - alphaMask[idx]).coerceIn(0f, 1f)
+                        val weighted = bgW * bgW + 0.008f
+                        sr += r * weighted
+                        sg += g * weighted
+                        sb += b * weighted
+                        sw += weighted
+                        fallbackR += r
+                        fallbackG += g
+                        fallbackB += b
+                        cnt++
+                    }
+                }
+                val dIdx = dRow + dx
+                if (sw > 0.001f) {
+                    val inv = 1f / sw
+                    dR[dIdx] = sr * inv
+                    dG[dIdx] = sg * inv
+                    dB[dIdx] = sb * inv
+                    dW[dIdx] = (sw / cnt.coerceAtLeast(1)).coerceIn(0.01f, 1f)
+                } else {
+                    val inv = 1f / cnt.coerceAtLeast(1)
+                    dR[dIdx] = fallbackR * inv
+                    dG[dIdx] = fallbackG * inv
+                    dB[dIdx] = fallbackB * inv
+                    dW[dIdx] = 0.01f
+                }
+            }
+        }
+
+        // Radius scales naturally with working resolution & aperture strength (~equivalent to f/1.4-f/8)
+        val radius = (1 + (blurStrength * min(dw, dh) * 0.048f).roundToInt()).coerceIn(1, 22)
+        repeat(2) {
+            weightedSeparablePass(dR, dG, dB, dW, dw, dh, radius)
+        }
+
+        if (dw == w && dh == h) {
+            val out = IntArray(w * h)
+            for (i in out.indices) {
+                out[i] = (0xFF shl 24) or
+                    (dR[i].roundToInt().coerceIn(0, 255) shl 16) or
+                    (dG[i].roundToInt().coerceIn(0, 255) shl 8) or
+                    dB[i].roundToInt().coerceIn(0, 255)
+            }
+            return out
+        }
+
+        // Bilinear upsample back to full target resolution
+        val out = IntArray(w * h)
+        val sxScale = (dw - 1).toFloat() / (w - 1).coerceAtLeast(1)
+        val syScale = (dh - 1).toFloat() / (h - 1).coerceAtLeast(1)
+        for (y in 0 until h) {
+            val sy = (y * syScale).coerceIn(0f, (dh - 1).toFloat())
+            val y0 = sy.toInt()
+            val y1 = min(dh - 1, y0 + 1)
+            val wy = sy - y0
+            val r0 = y0 * dw
+            val r1 = y1 * dw
+            val outRow = y * w
+            for (x in 0 until w) {
+                val sx = (x * sxScale).coerceIn(0f, (dw - 1).toFloat())
+                val x0 = sx.toInt()
+                val x1 = min(dw - 1, x0 + 1)
+                val wx = sx - x0
+
+                val i00 = r0 + x0
+                val i10 = r0 + x1
+                val i01 = r1 + x0
+                val i11 = r1 + x1
+
+                val r = bilerp(dR[i00], dR[i10], dR[i01], dR[i11], wx, wy).roundToInt().coerceIn(0, 255)
+                val g = bilerp(dG[i00], dG[i10], dG[i01], dG[i11], wx, wy).roundToInt().coerceIn(0, 255)
+                val b = bilerp(dB[i00], dB[i10], dB[i01], dB[i11], wx, wy).roundToInt().coerceIn(0, 255)
+                out[outRow + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return out
+    }
+
+    private fun weightedSeparablePass(
+        cR: FloatArray,
+        cG: FloatArray,
+        cB: FloatArray,
+        cW: FloatArray,
+        w: Int,
+        h: Int,
+        radius: Int
+    ) {
+        val tR = FloatArray(w * h)
+        val tG = FloatArray(w * h)
+        val tB = FloatArray(w * h)
+        val stride = if (radius > 10) 2 else 1
+
         for (y in 0 until h) {
             val row = y * w
             for (x in 0 until w) {
@@ -281,25 +478,24 @@ object PortraitLightingEngine {
                 val xEnd = (x + radius).coerceAtMost(w - 1)
                 while (ix <= xEnd) {
                     val idx = row + ix
-                    val bgWeight = (1.05f - alphaMask[idx]).coerceAtLeast(0.02f)
-                    val p = src[idx]
-                    sr += ((p shr 16) and 0xFF) * bgWeight
-                    sg += ((p shr 8) and 0xFF) * bgWeight
-                    sb += (p and 0xFF) * bgWeight
-                    sw += bgWeight
+                    val kw = (radius + 1 - abs(ix - x)).toFloat() * cW[idx]
+                    sr += cR[idx] * kw
+                    sg += cG[idx] * kw
+                    sb += cB[idx] * kw
+                    sw += kw
                     ix += stride
                 }
-                val inv = 1f / sw.coerceAtLeast(0.001f)
-                tempR[row + x] = sr * inv
-                tempG[row + x] = sg * inv
-                tempB[row + x] = sb * inv
+                val inv = 1f / sw.coerceAtLeast(0.0001f)
+                tR[row + x] = sr * inv
+                tG[row + x] = sg * inv
+                tB[row + x] = sb * inv
             }
         }
 
-        // Vertical pass
         for (y in 0 until h) {
             val yStart = (y - radius).coerceAtLeast(0)
             val yEnd = (y + radius).coerceAtMost(h - 1)
+            val row = y * w
             for (x in 0 until w) {
                 var sr = 0f
                 var sg = 0f
@@ -308,21 +504,25 @@ object PortraitLightingEngine {
                 var iy = yStart
                 while (iy <= yEnd) {
                     val idx = iy * w + x
-                    val bgWeight = (1.05f - alphaMask[idx]).coerceAtLeast(0.02f)
-                    sr += tempR[idx] * bgWeight
-                    sg += tempG[idx] * bgWeight
-                    sb += tempB[idx] * bgWeight
-                    sw += bgWeight
+                    val kw = (radius + 1 - abs(iy - y)).toFloat() * cW[idx]
+                    sr += tR[idx] * kw
+                    sg += tG[idx] * kw
+                    sb += tB[idx] * kw
+                    sw += kw
                     iy += stride
                 }
-                val inv = 1f / sw.coerceAtLeast(0.001f)
-                val ri = (sr * inv).roundToInt().coerceIn(0, 255)
-                val gi = (sg * inv).roundToInt().coerceIn(0, 255)
-                val bi = (sb * inv).roundToInt().coerceIn(0, 255)
-                out[y * w + x] = (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
+                val inv = 1f / sw.coerceAtLeast(0.0001f)
+                cR[row + x] = sr * inv
+                cG[row + x] = sg * inv
+                cB[row + x] = sb * inv
             }
         }
-        return out
+    }
+
+    private fun bilerp(v00: Float, v10: Float, v01: Float, v11: Float, wx: Float, wy: Float): Float {
+        val top = v00 + (v10 - v00) * wx
+        val bot = v01 + (v11 - v01) * wx
+        return top + (bot - top) * wy
     }
 
     private fun separableGlow(src: IntArray, w: Int, h: Int, radius: Int): IntArray {
@@ -403,14 +603,12 @@ object PortraitLightingEngine {
             listOf(0, (mh - ch) / 2, mw, ch)
         }
         val out = FloatArray(cw * ch)
-        var fg = 0f
         for (y in 0 until ch) {
             for (x in 0 until cw) {
-                val v = mask.alpha[(y0 + y) * mw + (x0 + x)]
-                out[y * cw + x] = v
-                if (v > 0.5f) fg += 1f
+                out[y * cw + x] = mask.alpha[(y0 + y) * mw + (x0 + x)]
             }
         }
-        return SubjectMask(cw, ch, out, mask.inferenceMs, fg / (cw * ch).coerceAtLeast(1))
+        val (cov, conf) = MaskRefinement.computeConfidenceMetrics(out)
+        return SubjectMask(cw, ch, out, mask.inferenceMs, cov, conf)
     }
 }

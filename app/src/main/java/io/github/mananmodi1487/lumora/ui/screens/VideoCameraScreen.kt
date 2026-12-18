@@ -33,8 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Cameraswitch
-import androidx.compose.material.icons.rounded.FlashlightOff
-import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Settings
@@ -177,13 +175,6 @@ fun VideoCameraScreen(
                         enabled = !video.isRecording,
                         onClick = onBackToPhoto,
                         modifier = Modifier.testTag("video_back_btn")
-                    )
-                    GlassIconButton(
-                        icon = if (uiState.torchState.enabled) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
-                        contentDescription = "Toggle continuous video torch",
-                        active = uiState.torchState.enabled,
-                        onClick = viewModel::toggleTorch,
-                        modifier = Modifier.testTag("video_torch_btn")
                     )
                     GlassIconButton(
                         icon = if (video.includeAudio) Icons.Rounded.Mic else Icons.Rounded.MicOff,

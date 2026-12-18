@@ -16,8 +16,8 @@ android {
     applicationId = "io.github.mananmodi1487.lumora"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "0.1.0"
+    versionCode = 2
+    versionName = "0.1.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -53,6 +53,34 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+    }
+    create("optimizedTesting") {
+      initWith(getByName("release"))
+      isMinifyEnabled = true
+      isShrinkResources = true
+      isDebuggable = false
+      isCrunchPngs = true
+      matchingFallbacks += listOf("release")
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      signingConfig = signingConfigs.getByName("debugConfig")
+    }
+  }
+
+  val enableAbiSplits = (project.findProperty("enableAbiSplits") as? String)?.toBoolean() == true
+  if (enableAbiSplits) {
+    splits {
+      abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "armeabi-v7a", "x86_64")
+        isUniversalApk = false
+      }
+    }
+  }
+
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
     }
   }
   compileOptions {

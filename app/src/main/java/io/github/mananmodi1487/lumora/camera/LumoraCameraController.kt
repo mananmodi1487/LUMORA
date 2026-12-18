@@ -67,6 +67,17 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+import androidx.camera.core.ZoomState
+import androidx.lifecycle.Observer
+
+@Immutable
+data class LiveZoomState(
+    val zoomRatio: Float = 1f,
+    val minZoomRatio: Float = 1f,
+    val maxZoomRatio: Float = 4f,
+    val linearZoom: Float = 0f
+)
+
 @Immutable
 data class LiveExposureTelemetry(
     val iso: Int? = null,
@@ -103,6 +114,8 @@ class LumoraCameraController(
     private var cameraProvider: ProcessCameraProvider? = null
     private var extensionsManager: ExtensionsManager? = null
     private var camera: Camera? = null
+    private var observedZoomCamera: Camera? = null
+    private var zoomStateObserver: Observer<ZoomState>? = null
     private var preview: Preview? = null
     private var imageCapture: ImageCapture? = null
     private var imageAnalysis: ImageAnalysis? = null
@@ -115,6 +128,9 @@ class LumoraCameraController(
 
     private val _telemetry = MutableStateFlow(LiveExposureTelemetry())
     val telemetry: StateFlow<LiveExposureTelemetry> = _telemetry.asStateFlow()
+
+    private val _zoomState = MutableStateFlow(LiveZoomState())
+    val zoomState: StateFlow<LiveZoomState> = _zoomState.asStateFlow()
 
     private val _focusStatus = MutableStateFlow(FocusStatus.CONTINUOUS)
     val focusStatus: StateFlow<FocusStatus> = _focusStatus.asStateFlow()
@@ -153,10 +169,49 @@ class LumoraCameraController(
     private var lastBoundAnalysis: Boolean? = null
 
     @Volatile
+    private var lastBoundPortraitAnalysis: Boolean? = null
+
+    @Volatile
     private var lastBoundVideoKey: String? = null
 
     @Volatile
     private var lastBoundExtensionMode: Int = ExtensionMode.NONE
+
+    @Volatile
+    private var activeFlashMode: FlashModeOption = FlashModeOption.OFF
+
+    private fun detachZoomObserver() {
+        val observer = zoomStateObserver
+        val oldCam = observedZoomCamera
+        if (observer != null && oldCam != null) {
+            runCatching { oldCam.cameraInfo.zoomState.removeObserver(observer) }
+        }
+        zoomStateObserver = null
+        observedZoomCamera = null
+    }
+
+    private fun attachZoomObserver(boundCamera: Camera) {
+        detachZoomObserver()
+        val observer = Observer<ZoomState> { zs ->
+            val nextZoom = LiveZoomState(
+                zoomRatio = zs.zoomRatio,
+                minZoomRatio = zs.minZoomRatio,
+                maxZoomRatio = zs.maxZoomRatio,
+                linearZoom = zs.linearZoom
+            )
+            _zoomState.value = nextZoom
+            val cur = _telemetry.value
+            if (cur.zoomMin != zs.minZoomRatio || cur.zoomMax != zs.maxZoomRatio) {
+                _telemetry.value = cur.copy(
+                    zoomMin = zs.minZoomRatio,
+                    zoomMax = zs.maxZoomRatio
+                )
+            }
+        }
+        observedZoomCamera = boundCamera
+        zoomStateObserver = observer
+        boundCamera.cameraInfo.zoomState.observeForever(observer)
+    }
 
     fun probeExtensions(onResult: (CameraExtensionCapabilities) -> Unit = {}) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
@@ -204,7 +259,7 @@ class LumoraCameraController(
         cameraMode: CameraMode,
         aspectRatio: AspectRatioMode,
         flashMode: FlashModeOption,
-        torchEnabled: Boolean,
+        torchEnabled: Boolean = false,
         proControls: ProControlsState,
         videoControls: VideoControlsState,
         supportsManualSensor: Boolean,
@@ -213,17 +268,24 @@ class LumoraCameraController(
         proJpegQuality: Int = 95,
         enableHistogram: Boolean = false,
         enableFocusPeaking: Boolean = false,
+        enablePortraitAnalysis: Boolean = false,
         useBokehExtension: Boolean = false,
         useNightExtension: Boolean = false,
         onLiveAnalysis: (LiveAnalysisOutput) -> Unit,
+        onPortraitFrame: ((ImageProxy) -> Unit)? = null,
         onError: (String) -> Unit
     ) {
         val bindStartMs = SystemClock.elapsedRealtime()
+        activeFlashMode = flashMode
         computeHistogram = enableHistogram
         computeFocusPeaking = enableFocusPeaking && cameraMode != CameraMode.VIDEO
 
-        val shouldBindAnalysis = (cameraMode != CameraMode.VIDEO && cameraMode != CameraMode.PORTRAIT) &&
-            (computeHistogram || computeFocusPeaking)
+        val wantPortraitAnalysis = cameraMode == CameraMode.PORTRAIT && enablePortraitAnalysis && onPortraitFrame != null
+        val shouldBindAnalysis = wantPortraitAnalysis || (
+            cameraMode != CameraMode.VIDEO &&
+                cameraMode != CameraMode.PORTRAIT &&
+                (computeHistogram || computeFocusPeaking)
+            )
 
         val videoKey = if (cameraMode == CameraMode.VIDEO) {
             "${videoControls.quality.name}_${videoControls.targetFps}_${videoControls.stabilizationEnabled}"
@@ -275,17 +337,19 @@ class LumoraCameraController(
                     lastBoundAspect == aspectRatio &&
                     lastBoundPriority == capturePriority &&
                     lastBoundAnalysis == shouldBindAnalysis &&
+                    lastBoundPortraitAnalysis == wantPortraitAnalysis &&
                     lastBoundVideoKey == videoKey &&
                     lastBoundExtensionMode == resolvedExtensionMode
 
                 if (samePipeline && preview != null) {
                     preview?.surfaceProvider = previewView.surfaceProvider
+                    disableTorchIfActive()
                     applyFlashMode(flashMode)
-                    setTorchEnabled(torchEnabled)
                     applyProControls(proControls, supportsManualSensor)
                     return@addListener
                 }
 
+                detachZoomObserver()
                 provider.unbindAll()
 
                 val targetAspect = when (aspectRatio) {
@@ -406,48 +470,79 @@ class LumoraCameraController(
                 }
                 preview = newPreview
 
-                val newAnalysis: ImageAnalysis? = if (shouldBindAnalysis) {
-                    val analysisResSelector = ResolutionSelector.Builder()
-                        .setAspectRatioStrategy(aspectStrategy)
-                        .setResolutionStrategy(
-                            ResolutionStrategy(
-                                Size(320, 240),
-                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                val newAnalysis: ImageAnalysis? = when {
+                    wantPortraitAnalysis && onPortraitFrame != null -> {
+                        val portraitTarget = when (ramTier) {
+                            DeviceRamTier.HIGH -> Size(640, 480)
+                            DeviceRamTier.STANDARD -> Size(480, 360)
+                            DeviceRamTier.LOW -> Size(320, 240)
+                        }
+                        val portraitResSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(aspectStrategy)
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    portraitTarget,
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                )
                             )
-                        )
-                        .build()
+                            .build()
 
-                    ImageAnalysis.Builder()
-                        .setResolutionSelector(analysisResSelector)
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-                        .also { analysis ->
-                            analysis.setAnalyzer(analysisExecutor) { proxy ->
-                                proxy.use { frame ->
-                                    val wantPeaking = computeFocusPeaking
-                                    val wantHistogram = computeHistogram
-                                    if (!wantPeaking && !wantHistogram) return@use
-
-                                    val minIntervalMs = if (wantPeaking) 220L else 330L
-                                    val now = SystemClock.elapsedRealtime()
-                                    if (now - lastAnalysisTimestampMs < minIntervalMs) return@use
-                                    lastAnalysisTimestampMs = now
-
-                                    val out = frameAnalyzer.analyzeImageProxy(
-                                        image = frame,
-                                        computeStats = wantHistogram,
-                                        computeFocusPeaking = wantPeaking,
-                                        detectMoonScene = false
-                                    )
-                                    _telemetry.value = _telemetry.value.copy(
-                                        analysisDurationMs = out.analysisDurationMs
-                                    )
-                                    onLiveAnalysis(out)
+                        ImageAnalysis.Builder()
+                            .setResolutionSelector(portraitResSelector)
+                            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build()
+                            .also { analysis ->
+                                // Async ML Kit processor owns ImageProxy.close() inside addOnCompleteListener
+                                analysis.setAnalyzer(analysisExecutor) { proxy ->
+                                    onPortraitFrame(proxy)
                                 }
                             }
-                        }
-                } else {
-                    null
+                    }
+
+                    shouldBindAnalysis -> {
+                        val analysisResSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(aspectStrategy)
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    Size(320, 240),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                )
+                            )
+                            .build()
+
+                        ImageAnalysis.Builder()
+                            .setResolutionSelector(analysisResSelector)
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build()
+                            .also { analysis ->
+                                analysis.setAnalyzer(analysisExecutor) { proxy ->
+                                    proxy.use { frame ->
+                                        val wantPeaking = computeFocusPeaking
+                                        val wantHistogram = computeHistogram
+                                        if (!wantPeaking && !wantHistogram) return@use
+
+                                        val minIntervalMs = if (wantPeaking) 220L else 330L
+                                        val now = SystemClock.elapsedRealtime()
+                                        if (now - lastAnalysisTimestampMs < minIntervalMs) return@use
+                                        lastAnalysisTimestampMs = now
+
+                                        val out = frameAnalyzer.analyzeImageProxy(
+                                            image = frame,
+                                            computeStats = wantHistogram,
+                                            computeFocusPeaking = wantPeaking,
+                                            detectMoonScene = false
+                                        )
+                                        _telemetry.value = _telemetry.value.copy(
+                                            analysisDurationMs = out.analysisDurationMs
+                                        )
+                                        onLiveAnalysis(out)
+                                    }
+                                }
+                            }
+                    }
+
+                    else -> null
                 }
                 imageAnalysis = newAnalysis
 
@@ -524,11 +619,14 @@ class LumoraCameraController(
                 lastBoundAspect = aspectRatio
                 lastBoundPriority = capturePriority
                 lastBoundAnalysis = shouldBindAnalysis
+                lastBoundPortraitAnalysis = wantPortraitAnalysis
                 lastBoundVideoKey = videoKey
                 lastBoundExtensionMode = resolvedExtensionMode
 
+                attachZoomObserver(boundCamera)
+
                 val bindDurationMs = (SystemClock.elapsedRealtime() - bindStartMs).coerceAtLeast(1L)
-                val zoomState = boundCamera.cameraInfo.zoomState.value
+                val zoomStateVal = boundCamera.cameraInfo.zoomState.value
                 val rawSupported = runCatching {
                     val caps = ImageCapture.getImageCaptureCapabilities(boundCamera.cameraInfo)
                     caps.supportedOutputFormats.contains(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
@@ -536,9 +634,10 @@ class LumoraCameraController(
 
                 val captureRes = imageCapture?.resolutionInfo?.resolution
                 val previewRes = newPreview.resolutionInfo?.resolution
+                val hasFlash = boundCamera.cameraInfo.hasFlashUnit()
                 _telemetry.value = _telemetry.value.copy(
-                    zoomMin = zoomState?.minZoomRatio ?: 1f,
-                    zoomMax = zoomState?.maxZoomRatio ?: 4f,
+                    zoomMin = zoomStateVal?.minZoomRatio ?: 1f,
+                    zoomMax = zoomStateVal?.maxZoomRatio ?: 4f,
                     maxCaptureWidth = captureRes?.width ?: 0,
                     maxCaptureHeight = captureRes?.height ?: 0,
                     previewWidth = previewRes?.width ?: 0,
@@ -547,11 +646,12 @@ class LumoraCameraController(
                     analysisBound = newAnalysis != null,
                     analysisDurationMs = if (newAnalysis == null) 0L else _telemetry.value.analysisDurationMs,
                     supportsRawOutput = rawSupported,
-                    hasFlashUnit = boundCamera.cameraInfo.hasFlashUnit()
+                    hasFlashUnit = hasFlash
                 )
 
+                // Never leave continuous torch interfering with still-photo flash mode
+                disableTorchIfActive()
                 applyFlashMode(flashMode)
-                setTorchEnabled(torchEnabled)
                 applyProControls(proControls, supportsManualSensor)
             }.onFailure { err ->
                 _isBound.value = false
@@ -563,36 +663,63 @@ class LumoraCameraController(
 
     fun hasAnalysisBound(): Boolean = imageAnalysis != null
 
+    fun isFlashAvailable(): Boolean = camera?.cameraInfo?.hasFlashUnit() == true
+
+    fun currentImageCaptureFlashMode(): Int? = imageCapture?.flashMode
+
     fun setZoomRatio(ratio: Float) {
         val cam = camera ?: return
-        val zoomState = cam.cameraInfo.zoomState.value
-        val minZ = zoomState?.minZoomRatio ?: 1f
-        val maxZ = zoomState?.maxZoomRatio ?: 1f
+        val zoomStateVal = cam.cameraInfo.zoomState.value
+        val minZ = zoomStateVal?.minZoomRatio ?: 1f
+        val maxZ = zoomStateVal?.maxZoomRatio ?: 1f
         cam.cameraControl.setZoomRatio(ratio.coerceIn(minZ, maxZ))
     }
 
     fun applyFlashMode(flashMode: FlashModeOption) {
-        imageCapture?.flashMode = mapFlashMode(flashMode)
+        activeFlashMode = flashMode
+        val cap = imageCapture
+        if (cap == null) {
+            Log.d("LumoraCamera", "applyFlashMode($flashMode) deferred: imageCapture not yet bound")
+            return
+        }
+        val cam = camera
+        val hasFlash = cam?.cameraInfo?.hasFlashUnit() ?: false
+        val effectiveOption = if (cam != null && !hasFlash && flashMode != FlashModeOption.OFF) {
+            Log.w("LumoraCamera", "Requested flashMode=$flashMode but active camera reports hasFlashUnit=false; forcing OFF")
+            FlashModeOption.OFF
+        } else {
+            flashMode
+        }
+        if (effectiveOption != FlashModeOption.OFF && _isTorchActive.value) {
+            disableTorchIfActive()
+        }
+        val mapped = mapFlashMode(effectiveOption)
+        runCatching {
+            cap.flashMode = mapped
+            Log.d("LumoraCamera", "Applied ImageCapture.flashMode=$mapped (option=$effectiveOption, hasFlash=$hasFlash)")
+        }.onFailure { err ->
+            Log.e("LumoraCamera", "Failed to apply ImageCapture.flashMode=$mapped", err)
+        }
+    }
+
+    private fun disableTorchIfActive() {
+        val cam = camera ?: return
+        if (_isTorchActive.value && cam.cameraInfo.hasFlashUnit()) {
+            runCatching { cam.cameraControl.enableTorch(false) }
+                .onFailure { err -> Log.w("LumoraCamera", "Failed disabling torch", err) }
+        }
+        _isTorchActive.value = false
     }
 
     fun setTorchEnabled(enabled: Boolean, onResult: ((Boolean) -> Unit)? = null) {
-        val cam = camera
-        if (cam == null) {
+        if (enabled) {
+            Log.w("LumoraCamera", "Torch activation ignored: separate torch control removed from ordinary camera UI")
             _isTorchActive.value = false
             onResult?.invoke(false)
             return
         }
-        if (!cam.cameraInfo.hasFlashUnit()) {
-            _isTorchActive.value = false
-            onResult?.invoke(false)
-            return
-        }
-        val future = cam.cameraControl.enableTorch(enabled)
-        future.addListener({
-            val ok = runCatching { future.get(); true }.getOrDefault(false)
-            _isTorchActive.value = if (ok) enabled else false
-            onResult?.invoke(_isTorchActive.value)
-        }, ContextCompat.getMainExecutor(context))
+        disableTorchIfActive()
+        onResult?.invoke(false)
     }
 
     /**
@@ -648,6 +775,9 @@ class LumoraCameraController(
         val c2Control = Camera2CameraControl.from(cam.cameraControl)
         val options = CaptureRequestOptions.Builder()
 
+        // CRITICAL: Never force CONTROL_AE_MODE_ON via Camera2Interop during Auto exposure,
+        // because that overrides CameraX's internal CONTROL_AE_MODE_ON_AUTO_FLASH / ALWAYS_FLASH
+        // and prevents the physical flash LED from firing!
         if (supportsManualSensor && state.manualExposureEnabled) {
             options.setCaptureRequestOption(
                 CaptureRequest.CONTROL_AE_MODE,
@@ -655,12 +785,8 @@ class LumoraCameraController(
             )
             options.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, state.iso)
             options.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, state.shutterSpeedNs)
-        } else {
-            options.setCaptureRequestOption(
-                CaptureRequest.CONTROL_AE_MODE,
-                CameraMetadata.CONTROL_AE_MODE_ON
-            )
-            options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, state.aeLocked)
+        } else if (state.aeLocked) {
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
         }
 
         if (supportsManualSensor && state.manualFocusEnabled) {
@@ -675,14 +801,20 @@ class LumoraCameraController(
             )
         } else {
             _focusStatus.value = if (state.afLocked) FocusStatus.LOCKED else FocusStatus.CONTINUOUS
-            options.setCaptureRequestOption(
-                CaptureRequest.CONTROL_AF_MODE,
-                CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-            )
+            if (lastBoundMode != CameraMode.VIDEO) {
+                options.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                )
+            }
         }
 
-        options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, state.whiteBalancePreset.awbMode)
-        options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, state.awbLocked)
+        if (state.awbLocked) {
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
+        }
+        if (state.whiteBalancePreset.awbMode != CameraMetadata.CONTROL_AWB_MODE_AUTO) {
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, state.whiteBalancePreset.awbMode)
+        }
 
         c2Control.setCaptureRequestOptions(options.build())
     }
@@ -843,18 +975,34 @@ class LumoraCameraController(
     fun shutdown() {
         cancelBurst()
         stopVideoRecording()
+        detachZoomObserver()
         cameraProvider?.unbindAll()
         camera = null
         _isBound.value = false
         lastBoundFacing = null
         lastBoundMode = null
+        lastBoundPortraitAnalysis = null
         analysisExecutor.shutdown()
         captureExecutor.shutdown()
     }
 
-    private fun mapFlashMode(option: FlashModeOption): Int = when (option) {
-        FlashModeOption.OFF -> ImageCapture.FLASH_MODE_OFF
-        FlashModeOption.AUTO -> ImageCapture.FLASH_MODE_AUTO
-        FlashModeOption.ON -> ImageCapture.FLASH_MODE_ON
+    internal fun shouldOverrideAeModeForFlash(
+        supportsManualSensor: Boolean,
+        manualExposureEnabled: Boolean
+    ): Boolean = shouldOverrideAeMode(supportsManualSensor, manualExposureEnabled)
+
+    internal fun mapFlashMode(option: FlashModeOption): Int = mapFlashModeToCameraX(option)
+
+    companion object {
+        fun mapFlashModeToCameraX(option: FlashModeOption): Int = when (option) {
+            FlashModeOption.OFF -> ImageCapture.FLASH_MODE_OFF
+            FlashModeOption.AUTO -> ImageCapture.FLASH_MODE_AUTO
+            FlashModeOption.ON -> ImageCapture.FLASH_MODE_ON
+        }
+
+        fun shouldOverrideAeMode(
+            supportsManualSensor: Boolean,
+            manualExposureEnabled: Boolean
+        ): Boolean = supportsManualSensor && manualExposureEnabled
     }
 }

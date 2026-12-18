@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: Build, Native Engine & Unit Tests
+    name: Build, Native Engine, Optimized APKs & Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -86,14 +86,16 @@ jobs:
 
       - name: Verify exported Rust JNI symbols
         if: steps.check_rust.outputs.has_rust == 'true'
+        shell: bash
         run: |
+          set -euo pipefail
           NDK_DIR=$(ls -d "$ANDROID_SDK_ROOT/ndk/"* | sort -V | tail -n 1)
-          LLVM_NM=$(find "$NDK_DIR/toolchains/llvm/prebuilt" -name "llvm-nm" | head -n 1)
+          LLVM_NM=$(find "$NDK_DIR/toolchains/llvm/prebuilt" -name "llvm-nm" | sed -n '1p')
           for ABI in arm64-v8a armeabi-v7a x86_64; do
             SO_FILE="app/src/main/jniLibs/$ABI/liblumora_engine.so"
             test -f "$SO_FILE"
             echo "Checking JNI symbols in $SO_FILE"
-            "$LLVM_NM" -D --defined-only "$SO_FILE" | grep "Java_io_github_mananmodi1487_lumora_processing_LumoraJniBridge_native"
+            "$LLVM_NM" -D --defined-only "$SO_FILE" | grep -q "Java_io_github_mananmodi1487_lumora_processing_LumoraJniBridge_native"
           done
 
       - name: Generate temporary CI debug keystore
@@ -119,80 +121,117 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Assemble Debug APK
+      - name: Assemble Debug APK (smoke check)
         run: |
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Verify Debug APK, permissions, and native libraries
+      - name: Assemble R8-shrunk ABI-split Optimized Testing APKs
         run: |
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "ERROR: Debug APK not found at $APK_PATH"
-            exit 1
-          fi
-          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_SDK_ROOT/build-tools/"* | sort -V | tail -n 1)
-          BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH")
-          echo "$BADGING" | head -n 8
-          echo "$BADGING" | grep -q "package: name='io.github.mananmodi1487.lumora'"
-          if echo "$BADGING" | grep -q "uses-permission: name='android.permission.INTERNET'"; then
-            echo "ERROR: Unexpected INTERNET permission found in APK"
-            exit 1
-          fi
-          if [ "${{ steps.check_rust.outputs.has_rust }}" = "true" ]; then
-            APK_LIBS=$(unzip -l "$APK_PATH")
-            for ABI in arm64-v8a armeabi-v7a x86_64; do
-              echo "$APK_LIBS" | grep -q "lib/$ABI/liblumora_engine.so"
-              echo "Verified lib/$ABI/liblumora_engine.so in APK"
-            done
-          fi
+          ./gradlew :app:assembleOptimizedTesting -PenableAbiSplits=true --no-daemon --stacktrace
 
-      - name: Upload Debug APK artifact
+      - name: Stage, verify & checksum optimized testing APKs
+        id: stage_apks
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          APP_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "app_code=$APP_CODE" >> "$GITHUB_OUTPUT"
+
+          mkdir -p dist-testing
+          rm -f dist-testing/*
+
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_SDK_ROOT/build-tools/"* | sort -V | tail -n 1)
+          APK_DIR="app/build/outputs/apk/optimizedTesting"
+
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            SRC_APK="$APK_DIR/app-${ABI}-optimizedTesting.apk"
+            if [ ! -f "$SRC_APK" ]; then
+              echo "ERROR: Expected APK not found at $SRC_APK"
+              exit 1
+            fi
+            OUT_NAME="LUMORA-${APP_VERSION}-${ABI}.apk"
+            DST_APK="dist-testing/${OUT_NAME}"
+            cp "$SRC_APK" "$DST_APK"
+
+            # Verify package metadata, version, zero INTERNET permission, and exact ABI packaging
+            BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$DST_APK")
+            printf '%s\n' "$BADGING" | sed -n '1,6p'
+            printf '%s\n' "$BADGING" | grep -q "package: name='io.github.mananmodi1487.lumora'"
+            printf '%s\n' "$BADGING" | grep -q "versionName='${APP_VERSION}'"
+            printf '%s\n' "$BADGING" | grep -q "versionCode='${APP_CODE}'"
+            if printf '%s\n' "$BADGING" | grep -q "uses-permission: name='android.permission.INTERNET'"; then
+              echo "ERROR: Unexpected INTERNET permission found in $OUT_NAME"
+              exit 1
+            fi
+
+            if [ "${{ steps.check_rust.outputs.has_rust }}" = "true" ]; then
+              unzip -l "$DST_APK" | grep -q "lib/${ABI}/liblumora_engine.so"
+              echo "Verified lib/${ABI}/liblumora_engine.so in $OUT_NAME"
+            fi
+
+            BYTES=$(stat -c%s "$DST_APK")
+            echo "Verified ${OUT_NAME}: ${BYTES} bytes"
+          done
+
+          (cd dist-testing && sha256sum LUMORA-${APP_VERSION}-*.apk > SHA256SUMS.txt)
+          cat dist-testing/SHA256SUMS.txt
+
+      - name: Upload Optimized Testing APK artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: LUMORA-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: LUMORA-optimized-testing-apks
+          path: |
+            dist-testing/LUMORA-*.apk
+            dist-testing/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
 
-      - name: Prepare testing prerelease assets
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        shell: bash
-        run: |
-          mkdir -p dist-testing
-          cp app/build/outputs/apk/debug/app-debug.apk dist-testing/LUMORA-debug.apk
-          (cd dist-testing && sha256sum LUMORA-debug.apk > SHA256SUMS.txt)
-          cat dist-testing/SHA256SUMS.txt
-
-      - name: Publish or update testing prerelease APK
+      - name: Publish or update testing prerelease APKs
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          APP_VERSION="${{ steps.stage_apks.outputs.app_version }}"
+          APP_CODE="${{ steps.stage_apks.outputs.app_code }}"
           BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
           SHORT_SHA="${GITHUB_SHA::7}"
-          APK_SHA256=$(awk '{print $1}' dist-testing/SHA256SUMS.txt)
+
+          ARM64_NAME="LUMORA-${APP_VERSION}-arm64-v8a.apk"
+          ARMV7_NAME="LUMORA-${APP_VERSION}-armeabi-v7a.apk"
+          X8664_NAME="LUMORA-${APP_VERSION}-x86_64.apk"
+
+          ARM64_SIZE=$(du -h "dist-testing/${ARM64_NAME}" | awk '{print $1}')
+          ARMV7_SIZE=$(du -h "dist-testing/${ARMV7_NAME}" | awk '{print $1}')
+          X8664_SIZE=$(du -h "dist-testing/${X8664_NAME}" | awk '{print $1}')
 
           NOTES_FILE="$RUNNER_TEMP/testing-release-notes.md"
           cat > "$NOTES_FILE" <<EOF
-          ## LUMORA Latest Testing Build
+          ## LUMORA v${APP_VERSION} Testing Build (versionCode ${APP_CODE})
 
-          Automatic CI testing build from \`main\`.
+          Automatic R8-shrunk, ABI-split testing build from \`main\`.
 
           - **Commit:** \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`)
           - **Build Date (UTC):** ${BUILD_DATE}
           - **Package ID:** \`io.github.mananmodi1487.lumora\`
           - **Minimum Android:** Android 7.0 (API 24) or higher
-          - **Direct APK Asset:** \`LUMORA-debug.apk\`
-          - **SHA-256:** \`${APK_SHA256}\`
+
+          ### Download Assets
+          | Architecture | File | Size | Recommended For |
+          | --- | --- | --- | --- |
+          | **ARM64** | \`${ARM64_NAME}\` | ${ARM64_SIZE} | Most modern Android phones |
+          | **ARMv7** | \`${ARMV7_NAME}\` | ${ARMV7_SIZE} | Older 32-bit Android phones |
+          | **x86_64** | \`${X8664_NAME}\` | ${X8664_SIZE} | Emulators / x86 devices |
 
           ### Important Debug Signing Notice
-          This testing APK is signed with a **temporary ephemeral CI debug keystore** generated on the runner during build time.
-          - Because ephemeral debug signing certificates can change between CI runs, Android **may require uninstalling the previous testing build** (or a stable release) before installing this newer APK.
-          - Testing builds are **not** official stable releases. Official stable releases are signed with the maintainer's permanent release key (`LUMORA-universal.apk`).
+          These testing APKs are signed with a **temporary ephemeral CI debug keystore** generated on the runner during build time.
+          - Android **may require uninstalling any previous testing build** before installing this newer APK.
+          - Testing builds are **not** official stable releases. Official stable releases are signed with the maintainer's permanent release key (\`LUMORA-universal.apk\`).
 
-          ### Verify Checksum (Optional)
+          ### Verify Checksums
           \`\`\`bash
           sha256sum -c SHA256SUMS.txt
           \`\`\`
@@ -203,40 +242,45 @@ jobs:
           git tag -f testing "$GITHUB_SHA"
           git push -f origin refs/tags/testing
 
+          # Upload new versioned APKs FIRST with --clobber so existing known-good assets
+          # are never deleted if an upload fails partway through.
           if gh release view testing >/dev/null 2>&1; then
-            OLD_ASSETS=$(gh release view testing --json assets --jq '.assets[].name')
-            for ASSET in $OLD_ASSETS; do
-              gh release delete-asset testing "$ASSET" --yes
-            done
-
-            gh release edit testing \
-              --title "LUMORA Latest Testing Build" \
-              --notes-file "$NOTES_FILE" \
-              --prerelease
-
             gh release upload testing \
-              dist-testing/LUMORA-debug.apk \
+              "dist-testing/${ARM64_NAME}" \
+              "dist-testing/${ARMV7_NAME}" \
+              "dist-testing/${X8664_NAME}" \
               dist-testing/SHA256SUMS.txt \
               --clobber
+
+            gh release edit testing \
+              --title "LUMORA v${APP_VERSION} Testing Build" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease
           else
             gh release create testing \
-              dist-testing/LUMORA-debug.apk \
+              "dist-testing/${ARM64_NAME}" \
+              "dist-testing/${ARMV7_NAME}" \
+              "dist-testing/${X8664_NAME}" \
               dist-testing/SHA256SUMS.txt \
-              --title "LUMORA Latest Testing Build" \
+              --title "LUMORA v${APP_VERSION} Testing Build" \
               --notes-file "$NOTES_FILE" \
               --prerelease \
               --target "$GITHUB_SHA"
           fi
 
-      - name: Verify published testing APK download URL
+      - name: Verify published testing APK download URLs
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          set -euo pipefail
+          APP_VERSION="${{ steps.stage_apks.outputs.app_version }}"
           gh release view testing --json name,isPrerelease,assets --jq '{name, isPrerelease, assets: [.assets[].name]}'
-          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/testing/LUMORA-debug.apk"
-          curl --fail --silent --show-error --location --head --output /dev/null --write-out 'HTTP: %{http_code}\nFinal URL: %{url_effective}\nContent type: %{content_type}\n' "$URL"
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/testing/LUMORA-${APP_VERSION}-${ABI}.apk"
+            curl --fail --silent --show-error --location --head --output /dev/null --write-out "HTTP: %{http_code}\nFinal URL: %{url_effective}\nContent type: %{content_type}\n" "$URL"
+          done
 
       - name: Clean up temporary CI debug keystore
         if: always()

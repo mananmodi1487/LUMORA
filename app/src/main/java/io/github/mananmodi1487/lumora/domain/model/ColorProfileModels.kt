@@ -90,11 +90,11 @@ enum class LookFamily(val label: String, val filterOnly: Boolean = false) {
 
 @Immutable
 data class ColorGradeParams(
-    val profileId: String = LumoraLooks.ID_NATURAL,
-    val name: String = "Natural",
-    val profileType: ColorProfileType = ColorProfileType.ADAPTIVE_NATURAL,
+    val profileId: String = LumoraLooks.ID_ORIGINAL,
+    val name: String = "Original",
+    val profileType: ColorProfileType = ColorProfileType.ORIGINAL,
     val family: LookFamily = LookFamily.NATURAL_CLEAN,
-    val intensity: Float = 0.85f,       // 0f .. 1f
+    val intensity: Float = 0f,          // 0f .. 1f
     val exposureEv: Float = 0f,         // -2f .. +2f
     val contrast: Float = 0f,           // -1f .. +1f
     val highlights: Float = 0f,         // -1f .. +1f (negative recovers highlights)
@@ -285,7 +285,7 @@ object LumoraLooks {
         ID_SOFT_MONO -> softMono(intensity)
         ID_NOIR -> noir(intensity)
         ID_HIGH_KEY_MONO -> highKeyMono(intensity)
-        else -> natural(intensity)
+        else -> original()
     }
 
     fun shortDescription(profileId: String): String = when (profileId) {

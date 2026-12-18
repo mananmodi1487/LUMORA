@@ -260,4 +260,111 @@ class PortraitStudioTest {
         assertTrue("Multiple hardware apertures should report adjustable aperture", dualAperture.supportsAdjustableAperture)
         assertTrue(dualAperture.supportsDepthOutput)
     }
+
+    @Test
+    fun `adaptive segmentation interval scales cleanly across RAM tiers`() {
+        val high = io.github.mananmodi1487.lumora.processing.PortraitSegmentationEngine
+            .adaptiveFrameIntervalMs(io.github.mananmodi1487.lumora.domain.model.DeviceRamTier.HIGH)
+        val standard = io.github.mananmodi1487.lumora.processing.PortraitSegmentationEngine
+            .adaptiveFrameIntervalMs(io.github.mananmodi1487.lumora.domain.model.DeviceRamTier.STANDARD)
+        val low = io.github.mananmodi1487.lumora.processing.PortraitSegmentationEngine
+            .adaptiveFrameIntervalMs(io.github.mananmodi1487.lumora.domain.model.DeviceRamTier.LOW)
+        assertTrue("HIGH interval ($high) must be faster than STANDARD ($standard)", high < standard)
+        assertTrue("STANDARD interval ($standard) must be faster than LOW ($low)", standard < low)
+    }
+
+    @Test
+    fun `low confidence mask attenuates blur instead of creating ugly cutouts`() {
+        val noisyMask = SubjectMask(
+            width = 16,
+            height = 16,
+            alpha = FloatArray(256) { 0.52f },
+            subjectCoverage = 0.5f,
+            edgeConfidence = 0.12f
+        )
+        assertTrue(noisyMask.isLowConfidence)
+        assertEquals(0f, noisyMask.confidenceBlurScale, 0.001f)
+
+        val solidMask = SubjectMask(
+            width = 16,
+            height = 16,
+            alpha = FloatArray(256) { if (it < 128) 1f else 0f },
+            subjectCoverage = 0.5f,
+            edgeConfidence = 0.92f
+        )
+        assertFalse(solidMask.isLowConfidence)
+        assertEquals(1f, solidMask.confidenceBlurScale, 0.001f)
+    }
+
+    @Test
+    fun `mirrorHorizontally flips subject mask cleanly for front camera preview`() {
+        val mask = SubjectMask(
+            width = 4,
+            height = 2,
+            alpha = floatArrayOf(
+                1f, 0f, 0f, 0f,
+                1f, 0.5f, 0f, 0f
+            ),
+            subjectCoverage = 0.375f
+        )
+        val mirrored = MaskRefinement.mirrorHorizontally(mask)
+        assertEquals(0f, mirrored.alpha[0], 0.001f)
+        assertEquals(1f, mirrored.alpha[3], 0.001f)
+        assertEquals(0.5f, mirrored.alpha[6], 0.001f)
+        assertEquals(1f, mirrored.alpha[7], 0.001f)
+    }
+
+    @Test
+    fun `guidedUpsample preserves values within bounds and snaps to luminance edge`() {
+        val mask = SubjectMask(
+            width = 8,
+            height = 8,
+            alpha = FloatArray(64) { i ->
+                val x = i % 8
+                if (x < 4) 1f else 0f
+            },
+            subjectCoverage = 0.5f,
+            edgeConfidence = 1f
+        )
+        val targetW = 32
+        val targetH = 32
+        val guide = IntArray(targetW * targetH) { i ->
+            val x = i % targetW
+            if (x < 16) Color.rgb(220, 200, 190) else Color.rgb(20, 25, 30)
+        }
+        val upsampled = MaskRefinement.guidedUpsample(mask, guide, targetW, targetH)
+        assertEquals(targetW * targetH, upsampled.size)
+        assertTrue(upsampled.all { it in 0f..1f && !it.isNaN() })
+        assertTrue("Left bright subject interior must stay foreground", upsampled[16 * targetW + 4] > 0.9f)
+        assertTrue("Right dark background interior must stay background", upsampled[16 * targetW + 27] < 0.1f)
+    }
+
+    @Test
+    fun `renderLivePreviewOverlay builds lightweight transparent overlay from mask`() {
+        val w = 24
+        val h = 24
+        val mask = SubjectMask(
+            width = w,
+            height = h,
+            alpha = FloatArray(w * h) { i ->
+                val x = i % w
+                val y = i / w
+                if (x in 6..17 && y in 4..19) 1f else 0f
+            },
+            subjectCoverage = 0.4f,
+            edgeConfidence = 0.95f
+        )
+        val stageOverlay = PortraitLightingEngine.renderLivePreviewOverlay(
+            mask = mask,
+            params = PortraitEditParams.forPreset(PortraitLightingPreset.STAGE_LIGHT, PortraitApertureStop.F2_0)
+        )
+        assertNotNull(stageOverlay)
+        assertEquals(w, stageOverlay!!.width)
+        assertEquals(h, stageOverlay.height)
+        val cornerAlpha = Color.alpha(stageOverlay.getPixel(0, 0))
+        val centerAlpha = Color.alpha(stageOverlay.getPixel(12, 12))
+        assertTrue("Background corner should be dimmed/tinted ($cornerAlpha)", cornerAlpha > 80)
+        assertTrue("Subject center should stay transparent ($centerAlpha)", centerAlpha < 15)
+        stageOverlay.recycle()
+    }
 }

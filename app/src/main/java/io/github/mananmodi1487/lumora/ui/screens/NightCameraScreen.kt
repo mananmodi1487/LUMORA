@@ -22,8 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FlashlightOff
-import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -170,24 +168,12 @@ fun NightCameraScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GlassIconButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to Photo camera",
-                    onClick = onBackToPhoto,
-                    modifier = Modifier.testTag("night_back_btn")
-                )
-                GlassIconButton(
-                    icon = if (uiState.torchState.enabled) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
-                    contentDescription = "Toggle continuous torch",
-                    active = uiState.torchState.enabled,
-                    onClick = viewModel::toggleTorch,
-                    modifier = Modifier.testTag("night_torch_btn")
-                )
-            }
+            GlassIconButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back to Photo camera",
+                onClick = onBackToPhoto,
+                modifier = Modifier.testTag("night_back_btn")
+            )
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(

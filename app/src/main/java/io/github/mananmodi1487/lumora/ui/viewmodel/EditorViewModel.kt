@@ -27,7 +27,7 @@ data class EditorUiState(
     val photoItem: CapturedPhotoItem? = null,
     val originalPreviewBitmap: Bitmap? = null,
     val gradedPreviewBitmap: Bitmap? = null,
-    val currentParams: ColorGradeParams = ColorGradeParams.presetFor(ColorProfileType.ADAPTIVE_NATURAL),
+    val currentParams: ColorGradeParams = ColorGradeParams.presetFor(ColorProfileType.ORIGINAL),
     val imageStats: ImageStats = ImageStats(),
     val showOriginalHold: Boolean = false,
     val canUndo: Boolean = false,
@@ -46,7 +46,7 @@ class EditorViewModel(private val container: LumoraAppContainer) : ViewModel() {
     private val undoStack = ArrayDeque<ColorGradeParams>()
     private val redoStack = ArrayDeque<ColorGradeParams>()
     private var renderJob: Job? = null
-    private var initialParams: ColorGradeParams = ColorGradeParams.presetFor(ColorProfileType.ADAPTIVE_NATURAL)
+    private var initialParams: ColorGradeParams = ColorGradeParams.presetFor(ColorProfileType.ORIGINAL)
 
     fun loadPhoto(photoId: String) {
         viewModelScope.launch {

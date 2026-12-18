@@ -2,37 +2,73 @@ package io.github.mananmodi1487.lumora.processing
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.ImageProxy
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.Segmentation
 import com.google.mlkit.vision.segmentation.Segmenter
 import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
+import io.github.mananmodi1487.lumora.domain.model.DeviceRamTier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.roundToInt
 
 /**
- * Raw floating-point subject confidence mask (0.0 = background, 1.0 = subject).
+ * Floating-point subject confidence mask (0.0 = background, 1.0 = subject).
+ * Includes [subjectCoverage] and [edgeConfidence] so low-quality/noisy masks
+ * can gracefully attenuate background blur instead of producing ugly cutouts.
  */
 data class SubjectMask(
     val width: Int,
     val height: Int,
     val alpha: FloatArray,
     val inferenceMs: Long = 0L,
-    val subjectCoverage: Float = 0f
+    val subjectCoverage: Float = 0f,
+    val edgeConfidence: Float = 1f
 ) {
     val hasSubject: Boolean
-        get() = subjectCoverage >= 0.025f
+        get() = subjectCoverage in 0.025f..0.97f
+
+    val isLowConfidence: Boolean
+        get() = !hasSubject || edgeConfidence < 0.25f
+
+    /** Smoothly attenuates bokeh when segmentation certainty is weak or subject is absent. */
+    val confidenceBlurScale: Float
+        get() = when {
+            !hasSubject -> 0f
+            edgeConfidence >= 0.55f -> 1f
+            edgeConfidence <= 0.18f -> 0f
+            else -> ((edgeConfidence - 0.18f) / 0.37f).coerceIn(0f, 1f)
+        }
 }
 
 /**
- * Pure Kotlin mask refinement & temporal smoothing utilities (fully testable on JVM/Robolectric
- * without requiring native ML Kit TFLite binaries).
+ * Pure Kotlin mask refinement, confidence analysis, guided edge-aware upsampling,
+ * and temporal smoothing utilities (fully testable on JVM/Robolectric without native ML Kit).
  */
 object MaskRefinement {
+
+    /**
+     * Measures mask decisiveness (fraction of pixels confidently foreground or background
+     * vs ambiguous muddy mid-tones around 0.5).
+     */
+    fun computeConfidenceMetrics(alpha: FloatArray): Pair<Float, Float> {
+        if (alpha.isEmpty()) return 0f to 0f
+        var fg = 0
+        var certain = 0
+        for (i in alpha.indices) {
+            val v = alpha[i]
+            if (v > 0.5f) fg++
+            if (v <= 0.25f || v >= 0.75f) certain++
+        }
+        val n = alpha.size.toFloat()
+        return (fg / n) to (certain / n)
+    }
 
     /**
      * Exponential Moving Average temporal smoothing between previous and new mask frames
@@ -53,23 +89,37 @@ object MaskRefinement {
             totalDiff += abs(current.alpha[i] - previous.alpha[i])
         }
         val meanDiff = totalDiff / n.coerceAtLeast(1)
-        // Scene cut / fast movement -> adapt immediately instead of lagging
-        val alpha = if (meanDiff > 0.22f) 0.88f else smoothingAlpha.coerceIn(0.15f, 0.95f)
+        val alpha = if (meanDiff > 0.20f) 0.88f else smoothingAlpha.coerceIn(0.15f, 0.95f)
         val inv = 1f - alpha
         val out = FloatArray(n)
-        var fgSum = 0f
         for (i in 0 until n) {
-            val v = (previous.alpha[i] * inv + current.alpha[i] * alpha).coerceIn(0f, 1f)
-            out[i] = v
-            if (v > 0.5f) fgSum += 1f
+            out[i] = (previous.alpha[i] * inv + current.alpha[i] * alpha).coerceIn(0f, 1f)
         }
+        val (cov, conf) = computeConfidenceMetrics(out)
         return SubjectMask(
             width = current.width,
             height = current.height,
             alpha = out,
             inferenceMs = current.inferenceMs,
-            subjectCoverage = fgSum / n.coerceAtLeast(1)
+            subjectCoverage = cov,
+            edgeConfidence = conf
         )
+    }
+
+    /**
+     * Mirrors a mask horizontally so front-camera preview overlays align with mirrored preview.
+     */
+    fun mirrorHorizontally(mask: SubjectMask): SubjectMask {
+        val w = mask.width
+        val h = mask.height
+        val out = FloatArray(mask.alpha.size)
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                out[row + (w - 1 - x)] = mask.alpha[row + x]
+            }
+        }
+        return mask.copy(alpha = out)
     }
 
     /**
@@ -82,7 +132,7 @@ object MaskRefinement {
         val src = mask.alpha
         val temp = FloatArray(w * h)
         val dst = FloatArray(w * h)
-        val radius = (1 + (edgeSoftness.coerceIn(0f, 1f) * 2.2f).roundToInt()).coerceIn(1, 3)
+        val radius = (1 + (edgeSoftness.coerceIn(0f, 1f) * 2.0f).roundToInt()).coerceIn(1, 3)
 
         // Horizontal separable blur pass
         for (y in 0 until h) {
@@ -100,11 +150,10 @@ object MaskRefinement {
             }
         }
 
-        // Vertical pass + smoothstep contrast shaping to preserve crisp subject interior
+        // Vertical pass + cubic smoothstep contrast shaping
         val lo = (0.28f - edgeSoftness * 0.14f).coerceIn(0.06f, 0.35f)
         val hi = (0.76f + edgeSoftness * 0.16f).coerceIn(0.65f, 0.96f)
         val range = (hi - lo).coerceAtLeast(0.05f)
-        var fgSum = 0f
 
         for (y in 0 until h) {
             val y0 = (y - radius).coerceAtLeast(0)
@@ -118,19 +167,18 @@ object MaskRefinement {
                 }
                 val raw = (sum / count - lo) / range
                 val t = raw.coerceIn(0f, 1f)
-                // Cubic smoothstep keeps hair feather natural while preventing translucent body holes
-                val shaped = t * t * (3f - 2f * t)
-                dst[y * w + x] = shaped
-                if (shaped > 0.5f) fgSum += 1f
+                dst[y * w + x] = t * t * (3f - 2f * t)
             }
         }
 
+        val (cov, conf) = computeConfidenceMetrics(dst)
         return SubjectMask(
             width = w,
             height = h,
             alpha = dst,
             inferenceMs = mask.inferenceMs,
-            subjectCoverage = fgSum / (w * h).coerceAtLeast(1)
+            subjectCoverage = cov,
+            edgeConfidence = conf
         )
     }
 
@@ -173,12 +221,80 @@ object MaskRefinement {
         }
         return out
     }
+
+    /**
+     * Edge-aware joint-bilateral guided upsampling for still-photo portraits.
+     * Snaps soft transition-band mask edges to actual RGB luminance boundaries in [guidePixels]
+     * so hair, glasses, ears, and clothing stay sharp without blurry bilinear halos.
+     * Skips interior solid foreground (>0.96) and background (<0.04) pixels for high speed.
+     */
+    fun guidedUpsample(
+        mask: SubjectMask,
+        guidePixels: IntArray,
+        targetW: Int,
+        targetH: Int,
+        sigmaLuma: Float = 0.085f
+    ): FloatArray {
+        val base = upsampleBilinear(mask, targetW, targetH)
+        if (targetW < 16 || targetH < 16 || guidePixels.size < targetW * targetH) return base
+
+        val out = base.copyOf()
+        val invTwoSigmaSq = 1f / (2f * sigmaLuma * sigmaLuma).coerceAtLeast(0.0005f)
+        // Adaptive sparse step keeps full-res 12MP portrait refinement snappy on CPU
+        val step = (maxOf(targetW, targetH) / 520).coerceIn(1, 5)
+        val offs = intArrayOf(-step, 0, step)
+
+        // Precompute compact luma array (0..1)
+        val n = targetW * targetH
+        val luma = FloatArray(n)
+        for (i in 0 until n) {
+            val p = guidePixels[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            luma[i] = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+        }
+
+        // Only refine pixels inside the boundary transition band where edges live
+        for (y in step until targetH - step) {
+            val row = y * targetW
+            for (x in step until targetW - step) {
+                val idx = row + x
+                val cMask = base[idx]
+                if (cMask <= 0.03f || cMask >= 0.97f) continue
+
+                val cLuma = luma[idx]
+                var wSum = 0f
+                var mSum = 0f
+                for (dy in offs) {
+                    val ny = y + dy
+                    val nRow = ny * targetW
+                    for (dx in offs) {
+                        val nIdx = nRow + x + dx
+                        val dLuma = luma[nIdx] - cLuma
+                        val spatial = if (dx == 0 && dy == 0) 1.0f else if (dx == 0 || dy == 0) 0.72f else 0.50f
+                        val rangeW = exp(-(dLuma * dLuma) * invTwoSigmaSq)
+                        val w = spatial * rangeW
+                        wSum += w
+                        mSum += base[nIdx] * w
+                    }
+                }
+                if (wSum > 0.001f) {
+                    out[idx] = (mSum / wSum).coerceIn(0f, 1f)
+                }
+            }
+        }
+        return out
+    }
 }
 
 /**
  * Offline bundled neural subject segmentation powered by ML Kit Selfie Segmentation
  * (`com.google.mlkit:segmentation-selfie` — weights statically bundled inside the APK,
  * zero runtime downloads, zero user imports, zero cloud APIs).
+ *
+ * Uses `.enableRawSizeMask()` in both STREAM_MODE (for low-latency live Portrait ImageAnalysis)
+ * and SINGLE_IMAGE_MODE (for high-quality still captures with guided edge refinement).
  *
  * Lazily instantiated only when Portrait Studio or Portrait Editor is opened so everyday
  * Photo camera startup pays zero model-loading cost.
@@ -201,6 +317,7 @@ class PortraitSegmentationEngine {
         streamSegmenter?.let { return it }
         val options = SelfieSegmenterOptions.Builder()
             .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
+            .enableRawSizeMask()
             .build()
         return Segmentation.getClient(options).also { streamSegmenter = it }
     }
@@ -209,22 +326,68 @@ class PortraitSegmentationEngine {
         singleSegmenter?.let { return it }
         val options = SelfieSegmenterOptions.Builder()
             .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
+            .enableRawSizeMask()
             .build()
         return Segmentation.getClient(options).also { singleSegmenter = it }
     }
 
     /**
-     * Runs fast stream-mode segmentation for live Portrait Studio preview with temporal smoothing.
-     * Caller should pass an appropriately downsampled bitmap (e.g. max side <= 256px).
+     * Real-time Portrait preview path fed directly by CameraX YUV `ImageAnalysis`
+     * (`STRATEGY_KEEP_ONLY_LATEST`). Zero `PreviewView.bitmap` readbacks on the main thread.
+     * Guarantees [proxy.close] is ALWAYS invoked in completion/error paths.
      */
-    suspend fun segmentLiveFrame(bitmap: Bitmap, edgeSoftness: Float = 0.45f): SubjectMask? =
-        withContext(Dispatchers.Default) {
-            val t0 = SystemClock.elapsedRealtime()
-            val raw = runSegmenter(getOrCreateStreamSegmenter(), bitmap, t0) ?: return@withContext null
-            val smoothed = MaskRefinement.temporalSmooth(lastStreamMask, raw, smoothingAlpha = 0.48f)
-            lastStreamMask = smoothed
-            MaskRefinement.refineEdges(smoothed, edgeSoftness)
+    @androidx.annotation.OptIn(ExperimentalGetImage::class)
+    fun segmentImageProxy(
+        proxy: ImageProxy,
+        isFrontCamera: Boolean,
+        edgeSoftness: Float = 0.45f,
+        onResult: (SubjectMask?) -> Unit
+    ) {
+        val mediaImage = proxy.image
+        if (mediaImage == null) {
+            proxy.close()
+            onResult(null)
+            return
         }
+        val t0 = SystemClock.elapsedRealtime()
+        val inputImage = try {
+            InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
+        } catch (t: Throwable) {
+            lastError = t.localizedMessage ?: "Invalid YUV frame"
+            proxy.close()
+            onResult(null)
+            return
+        }
+
+        val segmenter = try {
+            getOrCreateStreamSegmenter()
+        } catch (t: Throwable) {
+            lastError = t.localizedMessage ?: "Segmenter unavailable"
+            isModelReady = false
+            proxy.close()
+            onResult(null)
+            return
+        }
+
+        segmenter.process(inputImage)
+            .addOnSuccessListener { mask ->
+                val raw = extractSubjectMask(mask.width, mask.height, mask.buffer, t0)
+                val oriented = if (isFrontCamera) MaskRefinement.mirrorHorizontally(raw) else raw
+                val smoothed = MaskRefinement.temporalSmooth(lastStreamMask, oriented, smoothingAlpha = 0.48f)
+                lastStreamMask = smoothed
+                isModelReady = true
+                lastError = null
+                onResult(MaskRefinement.refineEdges(smoothed, edgeSoftness))
+            }
+            .addOnFailureListener { err ->
+                lastError = err.localizedMessage ?: "Live segmentation failed"
+                onResult(null)
+            }
+            .addOnCompleteListener {
+                // Always release the ImageProxy frame strictly after ML Kit finishes reading it
+                proxy.close()
+            }
+    }
 
     /**
      * Runs higher-accuracy single-image segmentation for captured portraits and Portrait Editor.
@@ -261,31 +424,10 @@ class PortraitSegmentationEngine {
         suspendCancellableCoroutine<SubjectMask?> { cont ->
             segmenter.process(image)
                 .addOnSuccessListener { mask ->
-                    val mw = mask.width
-                    val mh = mask.height
-                    val buf: ByteBuffer = mask.buffer
-                    buf.rewind()
-                    val floats = FloatArray(mw * mh)
-                    var fgCount = 0
-                    for (i in floats.indices) {
-                        val v = if (buf.remaining() >= 4) buf.float.coerceIn(0f, 1f) else 0f
-                        floats[i] = v
-                        if (v > 0.5f) fgCount++
-                    }
+                    val subjectMask = extractSubjectMask(mask.width, mask.height, mask.buffer, startMs)
                     isModelReady = true
                     lastError = null
-                    val elapsed = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
-                    if (cont.isActive) {
-                        cont.resume(
-                            SubjectMask(
-                                width = mw,
-                                height = mh,
-                                alpha = floats,
-                                inferenceMs = elapsed,
-                                subjectCoverage = fgCount.toFloat() / floats.size.coerceAtLeast(1)
-                            )
-                        )
-                    }
+                    if (cont.isActive) cont.resume(subjectMask)
                 }
                 .addOnFailureListener { err ->
                     lastError = err.localizedMessage ?: "Segmentation failed"
@@ -298,6 +440,24 @@ class PortraitSegmentationEngine {
         isModelReady = false
     }.getOrNull()
 
+    private fun extractSubjectMask(mw: Int, mh: Int, buf: ByteBuffer, startMs: Long): SubjectMask {
+        buf.rewind()
+        val floats = FloatArray(mw * mh)
+        for (i in floats.indices) {
+            floats[i] = if (buf.remaining() >= 4) buf.float.coerceIn(0f, 1f) else 0f
+        }
+        val (cov, conf) = MaskRefinement.computeConfidenceMetrics(floats)
+        val elapsed = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
+        return SubjectMask(
+            width = mw,
+            height = mh,
+            alpha = floats,
+            inferenceMs = elapsed,
+            subjectCoverage = cov,
+            edgeConfidence = conf
+        )
+    }
+
     fun resetTemporalState() {
         lastStreamMask = null
     }
@@ -308,5 +468,17 @@ class PortraitSegmentationEngine {
         runCatching { singleSegmenter?.close() }
         streamSegmenter = null
         singleSegmenter = null
+    }
+
+    companion object {
+        /**
+         * Adaptive live segmentation rate limits scaled by device RAM tier
+         * so preview never stalls on mid-range or low-RAM phones.
+         */
+        fun adaptiveFrameIntervalMs(ramTier: DeviceRamTier): Long = when (ramTier) {
+            DeviceRamTier.HIGH -> 80L       // ~12.5 Hz
+            DeviceRamTier.STANDARD -> 120L  // ~8.3 Hz
+            DeviceRamTier.LOW -> 240L       // ~4.2 Hz
+        }
     }
 }

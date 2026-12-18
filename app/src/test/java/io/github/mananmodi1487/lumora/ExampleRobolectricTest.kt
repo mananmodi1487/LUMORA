@@ -150,17 +150,55 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `defaults favor everyday fast capture and separate flash from continuous torch`() {
+    fun `defaults favor everyday fast capture, Original look, and accurate flash mode mapping`() {
         val defaults = LumoraSettings()
         assertEquals(CapturePriority.EVERYDAY_FAST, defaults.capturePriority)
         assertEquals(95, CapturePriority.EVERYDAY_FAST.defaultJpegQuality)
-        assertEquals(LumoraLooks.ID_NATURAL, defaults.selectedLookId)
+        assertEquals(LumoraLooks.ID_ORIGINAL, defaults.selectedLookId)
+        assertEquals(ColorProfileType.ORIGINAL, defaults.defaultProfileType)
+        assertEquals(0f, defaults.defaultIntensity, 0.001f)
+        assertEquals(LumoraLooks.ID_ORIGINAL, ColorGradeParams().profileId)
+        assertEquals(LumoraLooks.ID_ORIGINAL, LumoraLooks.byId("unknown_legacy_id").profileId)
         assertFalse(defaults.showDiagnosticsHud)
 
+        // Verify Flash Off/Auto/On maps directly to CameraX ImageCapture constants
         assertEquals(listOf(FlashModeOption.OFF, FlashModeOption.AUTO, FlashModeOption.ON), FlashModeOption.entries)
-        val torch = TorchState(enabled = true, strengthLevel = 3, maxStrengthLevel = 5, defaultStrengthLevel = 2)
+        assertEquals(
+            androidx.camera.core.ImageCapture.FLASH_MODE_OFF,
+            io.github.mananmodi1487.lumora.camera.LumoraCameraController.mapFlashModeToCameraX(FlashModeOption.OFF)
+        )
+        assertEquals(
+            androidx.camera.core.ImageCapture.FLASH_MODE_AUTO,
+            io.github.mananmodi1487.lumora.camera.LumoraCameraController.mapFlashModeToCameraX(FlashModeOption.AUTO)
+        )
+        assertEquals(
+            androidx.camera.core.ImageCapture.FLASH_MODE_ON,
+            io.github.mananmodi1487.lumora.camera.LumoraCameraController.mapFlashModeToCameraX(FlashModeOption.ON)
+        )
+
+        // Critical regression guard: Auto exposure must NEVER override CONTROL_AE_MODE (breaks LED flash)
+        assertFalse(
+            io.github.mananmodi1487.lumora.camera.LumoraCameraController.shouldOverrideAeMode(
+                supportsManualSensor = true,
+                manualExposureEnabled = false
+            )
+        )
+        assertFalse(
+            io.github.mananmodi1487.lumora.camera.LumoraCameraController.shouldOverrideAeMode(
+                supportsManualSensor = false,
+                manualExposureEnabled = true
+            )
+        )
+        assertTrue(
+            io.github.mananmodi1487.lumora.camera.LumoraCameraController.shouldOverrideAeMode(
+                supportsManualSensor = true,
+                manualExposureEnabled = true
+            )
+        )
+
+        val torch = TorchState(enabled = false, strengthLevel = 3, maxStrengthLevel = 5, defaultStrengthLevel = 2)
         assertTrue(torch.supportsVariableStrength)
-        assertTrue(torch.enabled)
+        assertFalse(torch.enabled)
     }
 
     @Test

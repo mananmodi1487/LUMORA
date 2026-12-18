@@ -19,21 +19,30 @@
 
   <br />
 
-  <!-- PRIMARY ONE-CLICK TESTING / PRE-RELEASE APK DOWNLOAD -->
+  <!-- PRIMARY ONE-CLICK TESTING / PRE-RELEASE APK DOWNLOAD (ARM64) -->
   <p>
-    <a href="https://github.com/mananmodi1487/LUMORA/releases/download/testing/LUMORA-debug.apk" aria-label="Download Testing / Pre-Release APK (LUMORA-debug.apk)">
-      <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20DOWNLOAD%20TESTING%20APK%20(PRE--RELEASE)-LUMORA--debug.apk-16A34A?style=for-the-badge&logo=android&logoColor=white" alt="Download Testing / Pre-Release APK (LUMORA-debug.apk)" width="360" />
+    <a href="https://github.com/mananmodi1487/LUMORA/releases/download/testing/LUMORA-0.1.1-arm64-v8a.apk" aria-label="Download LUMORA v0.1.1 ARM64 Testing APK">
+      <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20DOWNLOAD%20LUMORA%20v0.1.1-ARM64%20(Most%20Phones)-16A34A?style=for-the-badge&logo=android&logoColor=white" alt="Download LUMORA v0.1.1 ARM64 Testing APK" width="380" />
     </a>
   </p>
 
-  <!-- SECONDARY STABLE APK BUTTON (UNAVAILABLE UNTIL OFFICIAL SIGNED STABLE RELEASE EXISTS) -->
+  <!-- SECONDARY ABI LINKS -->
+  <p>
+    <a href="https://github.com/mananmodi1487/LUMORA/releases/download/testing/LUMORA-0.1.1-armeabi-v7a.apk"><strong>ARMv7 (32-bit)</strong></a>
+    &nbsp;&bull;&nbsp;
+    <a href="https://github.com/mananmodi1487/LUMORA/releases/download/testing/LUMORA-0.1.1-x86_64.apk"><strong>x86_64 (Emulator)</strong></a>
+    &nbsp;&bull;&nbsp;
+    <a href="https://github.com/mananmodi1487/LUMORA/releases/download/testing/SHA256SUMS.txt"><code>SHA256SUMS.txt</code></a>
+  </p>
+
+  <!-- STABLE APK BUTTON (UNAVAILABLE UNTIL OFFICIAL SIGNED STABLE RELEASE EXISTS) -->
   <p>
     <img src="https://img.shields.io/badge/%F0%9F%93%A6%20STABLE%20APK-Unavailable%20(Signed%20Release%20Pending)-475569?style=for-the-badge" alt="Stable APK unavailable until an official signed stable release is published" width="360" />
   </p>
 
   <p>
     <sub>
-      <strong>Available Now:</strong> Verified <a href="https://github.com/mananmodi1487/LUMORA/releases/tag/testing"><code>testing</code> pre-release</a> (<code>LUMORA-debug.apk</code>) &bull;
+      <strong>Latest Testing Target:</strong> <a href="https://github.com/mananmodi1487/LUMORA/releases/tag/testing"><code>testing</code> pre-release</a> (<code>v0.1.1</code>, R8-shrunk ABI-split APKs) &bull;
       <strong>Stable Release:</strong> Unavailable until an official signed release exists
     </sub>
   </p>
@@ -41,12 +50,12 @@
 
 ### How to Install the Testing APK on Android
 
-1. Tap **DOWNLOAD TESTING APK (PRE-RELEASE)** above on your Android phone (`Android 7.0 / API 24+`).
-2. Open the downloaded **`LUMORA-debug.apk`** file from your browser downloads or Files app.
+1. Tap **DOWNLOAD LUMORA v0.1.1 — ARM64** above on your Android phone (`Android 7.0 / API 24+`). Most modern phones use **ARM64** (`arm64-v8a`).
+2. Open the downloaded **`LUMORA-0.1.1-arm64-v8a.apk`** file from your browser downloads or Files app.
 3. If Android prompts you, open **Settings** and enable **Allow from this source** for your browser or file manager.
 4. Tap **Install**, launch **LUMORA**, and grant **Camera** permission.
 
-> **Debug Signing Warning (Testing / Pre-Release):** `LUMORA-debug.apk` is a **testing / pre-release build** signed with a temporary CI debug key — not a signed stable release. Android may require you to **uninstall any older testing build** before installing a newer `LUMORA-debug.apk`. Once an official signed **Stable** release is published with a permanent release key, updates will install cleanly in place.
+> **Debug Signing Warning (Testing / Pre-Release):** These v0.1.1 APKs are **R8-shrunk testing / pre-release builds** signed with a temporary CI debug key — not a signed stable release. Android may require you to **uninstall any older testing build** before installing a newer APK. Once an official signed **Stable** release is published with a permanent release key, updates will install cleanly in place.
 
 ---
 
@@ -54,13 +63,13 @@
 
 | Track | Status | Signing Key | Direct APK Asset | Notes |
 | --- | --- | --- | --- | --- |
-| **Testing (`testing` pre-release)** | Available — [view release](https://github.com/mananmodi1487/LUMORA/releases/tag/testing) | Temporary CI debug keystore | [`LUMORA-debug.apk`](https://github.com/mananmodi1487/LUMORA/releases/download/testing/LUMORA-debug.apk) | Pre-release debug build with Rust `.so` libs; may require uninstalling prior build before upgrading |
+| **Testing (`testing` pre-release)** | [View release](https://github.com/mananmodi1487/LUMORA/releases/tag/testing) | Temporary CI debug keystore | [`LUMORA-0.1.1-arm64-v8a.apk`](https://github.com/mananmodi1487/LUMORA/releases/download/testing/LUMORA-0.1.1-arm64-v8a.apk) | R8-shrunk, ABI-split (`arm64-v8a`, `armeabi-v7a`, `x86_64`) with compressed `.so` libs |
 | **Stable (`v*` releases)** | Unavailable (not yet published) | Permanent maintainer release key | Disabled until first signed release | See [`docs/RELEASE_GUIDE.md`](docs/RELEASE_GUIDE.md) |
 
 - **Package ID:** `io.github.mananmodi1487.lumora`
-- **Current App Version:** `0.1.0` (`versionCode = 1`)
+- **Current App Version:** `0.1.1` (`versionCode = 2`)
 - **Minimum Android Version:** Android 7.0 Nougat (API 24+)
-- **Supported ABIs:** `arm64-v8a`, `armeabi-v7a`, `x86_64`
+- **Supported ABIs:** `arm64-v8a` (recommended), `armeabi-v7a`, `x86_64`
 
 ---
 
@@ -86,11 +95,11 @@ No screenshots are included yet because headless CI builds do not have physical 
 
 ### Dedicated Camera Screens
 
-- **Photo (`PhotoCameraScreen`)** — Default home screen focused on fast everyday photography: clean viewfinder, minimal top bar (`Flash`, separate continuous `Torch`, `Timer`, `Settings`), tap-to-focus with exposure ring, vertical EV drag, **signature Circular Rotary Zoom Dial** separating real optical physical lenses from digital zoom stops up to the hardware maximum, `Looks` shortcut, central spring shutter, `Pro` shortcut, camera switch, and clean mode strip (`Photo`, `Portrait`, `Night`, `Video`).
-- **Portrait Studio (`PortraitCameraScreen` & `PortraitEditorScreen`)** — Dedicated portrait camera and non-destructive post-capture editor with **16 original lighting presets** (Core 6: `Natural Light`, `Studio Light`, `Contour Light`, `Stage Light`, `Stage Mono`, `High-Key Mono` + 10 signature treatments), curved Liquid Glass 3D sphere carousel, rotary **Aperture Ruler** (`Off`, `f/1.4`–`f/16`, honestly labeled `HARDWARE` vs `SIMULATED`), lighting/depth/colour/crop controls, hold-to-compare Before/After, and saved `lumora_portrait_v1` JSON recipes. Uses **CameraX `1.7.0` `ExtensionMode.BOKEH`** when supported by the device OEM, with bundled offline **ML Kit Selfie Segmentation** (`249 KB` in-APK `.tflite` model + `libxeno_native.so` runtime, zero runtime download) as universal fallback.
+- **Photo (`PhotoCameraScreen`)** — Default home screen focused on fast everyday photography: clean viewfinder, minimal top bar (`Flash` Off/Auto/On when hardware flash exists, `Timer`, `Settings`), tap-to-focus with exposure ring, vertical EV drag, **precision Circular Optical Zoom Dial** synced directly to CameraX `ZoomState`, `Looks` shortcut (defaults to **Original**), central spring shutter, `Pro` shortcut, camera switch, and clean mode strip (`Photo`, `Portrait`, `Night`, `Video`).
+- **Portrait Studio (`PortraitCameraScreen` & `PortraitEditorScreen`)** — Dedicated portrait camera and non-destructive post-capture editor with **16 original lighting presets**, rotary **Aperture Ruler** (`Off`, `f/1.4`–`f/16`, honestly labeled `HARDWARE` vs `SIMULATED`), lighting/depth/colour/crop controls, hold-to-compare Before/After, and saved `lumora_portrait_v1` JSON recipes. Live preview streams YUV `ImageAnalysis` (`STRATEGY_KEEP_ONLY_LATEST`, `enableRawSizeMask()`, adaptive rate by RAM tier) over `SurfaceView` without `PreviewView.bitmap` readbacks; still captures run `SINGLE_IMAGE_MODE` with edge-aware joint-bilateral guided upsampling and resolution-scaled optical bokeh blur.
 - **Night (`NightCameraScreen`)** — Dedicated low-light destination with optional CameraX `ExtensionMode.NIGHT` detection and bounded, cancellable 4-frame 1× exposure alignment on-device.
-- **Video (`VideoCameraScreen`)** — Interactive cinema-inspired HUD strip (`LENS`, `FPS`, `SHUTTER`, `ISO`, `WB`) that expands inline on tap and hides/shows on swipe, recording timer indicator, microphone audio toggle, resolution (`720p`/`1080p`/`4K`), EIS stabilization, and dedicated continuous torch.
-- **Looks (`LooksScreen`)** — Dedicated live-preview preset studio with **36 built-in photographic looks across 6 families** (`Natural & Clean`, `Film`, `Cinematic`, `Portrait`, `Street & Everyday`, `Monochrome`) plus saved custom looks, family filter chips, **Favorites** & **Recent** tabs, hold-to-compare Before/After preview, cached live-scene snapshot thumbnails, intensity slider, Reset, and Save Custom Look.
+- **Video (`VideoCameraScreen`)** — Interactive cinema-inspired HUD strip (`LENS`, `FPS`, `SHUTTER`, `ISO`, `WB`) that expands inline on tap and hides/shows on swipe, recording timer indicator, microphone audio toggle, resolution (`720p`/`1080p`/`4K`), and EIS stabilization.
+- **Looks (`LooksScreen`)** — Dedicated live-preview preset studio defaulting to **Original** (`0%` untouched sensor output) with **36 built-in photographic looks across 6 families** (`Natural & Clean`, `Film`, `Cinematic`, `Portrait`, `Street & Everyday`, `Monochrome`) plus saved custom looks, family filter chips, **Favorites** & **Recent** tabs, hold-to-compare Before/After preview, cached live-scene snapshot thumbnails, intensity slider, Reset, and Save Custom Look.
 - **Pro (`ProCameraScreen`)** — Dedicated manual photography screen with ISO, shutter speed, EV compensation, manual focus distance, white balance presets, AE/AF/AWB locks, optional live RGB histogram, optional focus peaking, physical lens selector, and an explicit **Pro High Resolution** toggle (with notice that max-resolution capture takes longer than everyday mode).
 
 ### Fast Capture & Imaging Pipeline
@@ -98,7 +107,7 @@ No screenshots are included yet because headless CI builds do not have physical 
 - **Everyday Fast Capture (Default):** `CAPTURE_MODE_MINIMIZE_LATENCY`, ~12 MP binned output (`4000×3000` / `4000×2250`), single-frame capture, JPEG 95 — zero burst or segmentation overhead in standard Photo mode.
 - **Pro High Resolution (Opt-In):** Max sensor resolution and `CAPTURE_MODE_MAXIMIZE_QUALITY` when explicitly enabled in Pro mode or Settings.
 - **CameraX `1.7.0` Extensions & Honest Hardware Reporting:** Probes `ExtensionMode.BOKEH`, `HDR`, `NIGHT`, and `AUTO`, `DEPTH_OUTPUT`, and `LENS_INFO_AVAILABLE_APERTURES` directly on hardware; never claims physical aperture changed on fixed-aperture optics.
-- **Honest Zoom & Lighting:** Uncapped hardware `maxZoomRatio` / `maxDigitalZoom` discovery separating optical physical lenses from digital stops; strictly separated still-photo `Flash` (`Off` / `Auto` / `On`) and continuous `Torch` synced to real hardware state (including API 33+ torch strength discovery).
+- **Real Flash & Optical Zoom:** Still-photo `Flash` (`Off` / `Auto` / `On`) drives `ImageCapture.flashMode` without Camera2 `CONTROL_AE_MODE_ON` overrides; separate Torch controls are removed from ordinary camera UI. Zoom ratio is observed directly from CameraX `ZoomState`.
 - **Non-Destructive Editor & Local Gallery:** Hold-to-compare before/after, curves, 8-channel HSL, portrait re-editing from preserved originals, custom look CRUD, MediaStore storage (`Pictures/Lumora`, `Movies/Lumora`), and Room + DataStore persistence.
 - **Rust Native Color Engine (`lumora_engine`):** Implements color grading, RGB curves, 8-channel HSL, histogram, and image statistics via JNI (`arm64-v8a`, `armeabi-v7a`, `x86_64`) with seamless Kotlin fallback when `.so` binaries are absent.
 

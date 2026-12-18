@@ -88,8 +88,6 @@ import io.github.mananmodi1487.lumora.ui.theme.ObsidianBlack
 import io.github.mananmodi1487.lumora.ui.theme.PearlWhite
 import io.github.mananmodi1487.lumora.ui.theme.TitaniumGrey
 import io.github.mananmodi1487.lumora.ui.viewmodel.CameraViewModel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 
 @Composable
 fun PortraitCameraScreen(
@@ -126,18 +124,8 @@ fun PortraitCameraScreen(
 
     LaunchedEffect(previewView) {
         val pv = previewView ?: return@LaunchedEffect
-        // TextureView mode allows reading live preview frames for offline selfie segmentation
-        pv.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        pv.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
         viewModel.setCameraMode(CameraMode.PORTRAIT, lifecycleOwner, pv)
-    }
-
-    // Live Portrait segmentation loop ONLY active while PortraitCameraScreen is on screen
-    LaunchedEffect(previewView) {
-        val pv = previewView ?: return@LaunchedEffect
-        while (isActive) {
-            viewModel.processPortraitPreviewFrame(pv)
-            delay(110L)
-        }
     }
 
     DisposableEffect(Unit) {
@@ -169,12 +157,12 @@ fun PortraitCameraScreen(
             showShutterFlash = uiState.showShutterFlashOverlay,
             exposureOffset = uiState.exposureSliderValue,
             onPreviewViewReady = { pv ->
-                pv.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                pv.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                 previewView = pv
             },
             onApplyLookEffect = { pv, _ ->
-                if (pv.implementationMode != PreviewView.ImplementationMode.COMPATIBLE) {
-                    pv.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                if (pv.implementationMode != PreviewView.ImplementationMode.PERFORMANCE) {
+                    pv.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                 }
             },
             onZoomBy = viewModel::zoomBy,

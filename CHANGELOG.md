@@ -2,6 +2,23 @@
 
 All notable changes to **LUMORA CAMERA** (`io.github.mananmodi1487.lumora`) are documented in this file.
 
+## [0.1.1] — 2026-12-18 (Critical Bugfix, Performance & Size Release)
+
+### Fixed
+- **Photo Flash Off/Auto/On:** Removed unconditional `CaptureRequest.CONTROL_AE_MODE_ON` override in `LumoraCameraController.applyProControls()` that blocked CameraX's flash AE modes (`AUTO_FLASH` / `ALWAYS_FLASH`); verified `hasFlashUnit()` handling, preserved rear flash mode across lens flips, and stopped auto-enabling torch on bind.
+- **Portrait Mode Live Preview Lag:** Removed the slow `PreviewView.bitmap` polling loop and forced `TextureView` mode; switched to CameraX YUV `ImageAnalysis` (`STRATEGY_KEEP_ONLY_LATEST`, `enableRawSizeMask()`, adaptive RAM-tier cadence, `ImageProxy.close()` on completion) over smooth `SurfaceView` (`PERFORMANCE`) with lightweight translucent overlay compositing.
+- **Portrait Still Photo Quality:** Replaced naive bilinear mask upsampling with edge-aware joint-bilateral guided refinement (`MaskRefinement.guidedUpsample`), resolution-scaled downsampled weighted optical bokeh blur, and low-confidence blur attenuation.
+- **Default Look Bug:** Changed default look from `Natural` to `Original` (`0%` untouched output) across `ColorProfileModels`, `SettingsDataStore`, `CameraViewModel`, and `EditorViewModel`, and fixed a cold-launch startup race where initial synthetic settings blocked real DataStore restoration.
+- **CI Workflow Bugs:** Escaped backticks inside the release-notes heredoc and replaced SIGPIPE-prone piped `head` commands in `.github/workflows/android-ci.yml`; switched to safe `--clobber` uploads so prior release assets are never deleted before new uploads succeed.
+
+### Changed
+- **APK Size Optimization:** Added `optimizedTesting` R8-minified, resource-shrunk build type with ProGuard rules for JNI/ML Kit/Room/CameraX, optional ABI splits (`arm64-v8a`, `armeabi-v7a`, `x86_64`), and compressed `jniLibs` packaging.
+- **Precision Optical Zoom Dial:** Wired zoom readout directly to observed CameraX `ZoomState` `LiveData` and refined `CircularZoomControl` styling with hairline ticks and calibrated icon toggle.
+- **CameraX 1.7.0 & 36 Local Looks:** Built on CameraX `1.7.0` with 36 looks across 6 families, favorites, recents, and hold-to-compare preview.
+
+### Removed
+- **Separate Torch Controls:** Removed Torch icon/button completely from `PhotoCameraScreen`, `NightCameraScreen`, and `VideoCameraScreen`.
+
 ## [Unreleased] — Camera UX & Imaging Rebuild
 
 ### Changed

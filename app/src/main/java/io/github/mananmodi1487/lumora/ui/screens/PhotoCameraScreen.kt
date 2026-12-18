@@ -29,8 +29,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.FlashlightOff
-import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Timer10
@@ -249,7 +247,9 @@ fun PhotoCameraScreen(
             }
         }
 
-        // Minimal Top Control Bar: Flash, Torch (separate!), Timer, Settings
+        // Minimal Top Control Bar: Flash (when hardware flash exists), Timer, Settings
+        val activeSensorTop = uiState.capabilities.forFacing(uiState.isFrontCamera)
+        val hasFlashUnit = telemetry.hasFlashUnit || (activeSensorTop?.supportsFlash == true)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -259,27 +259,21 @@ fun PhotoCameraScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val flashIcon = when (uiState.flashMode) {
-                    FlashModeOption.OFF -> Icons.Rounded.FlashOff
-                    FlashModeOption.AUTO -> Icons.Rounded.FlashAuto
-                    FlashModeOption.ON -> Icons.Rounded.FlashOn
+                if (hasFlashUnit) {
+                    val flashIcon = when (uiState.flashMode) {
+                        FlashModeOption.OFF -> Icons.Rounded.FlashOff
+                        FlashModeOption.AUTO -> Icons.Rounded.FlashAuto
+                        FlashModeOption.ON -> Icons.Rounded.FlashOn
+                    }
+                    GlassIconButton(
+                        icon = flashIcon,
+                        contentDescription = "Photo flash: ${uiState.flashMode.label}",
+                        active = uiState.flashMode != FlashModeOption.OFF,
+                        badgeText = if (uiState.flashMode == FlashModeOption.AUTO) "A" else null,
+                        onClick = viewModel::cycleFlashMode,
+                        modifier = Modifier.testTag("photo_flash_btn")
+                    )
                 }
-                GlassIconButton(
-                    icon = flashIcon,
-                    contentDescription = "Photo flash: ${uiState.flashMode.label}",
-                    active = uiState.flashMode != FlashModeOption.OFF,
-                    badgeText = if (uiState.flashMode == FlashModeOption.AUTO) "A" else null,
-                    onClick = viewModel::cycleFlashMode,
-                    modifier = Modifier.testTag("photo_flash_btn")
-                )
-
-                GlassIconButton(
-                    icon = if (uiState.torchState.enabled) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
-                    contentDescription = if (uiState.torchState.enabled) "Turn off continuous torch" else "Turn on continuous torch",
-                    active = uiState.torchState.enabled,
-                    onClick = viewModel::toggleTorch,
-                    modifier = Modifier.testTag("photo_torch_btn")
-                )
 
                 val timerIcon = when (uiState.timerOption) {
                     TimerOption.OFF -> Icons.Rounded.Timer

@@ -20,9 +20,9 @@ private val Context.lumoraDataStore by preferencesDataStore(name = "lumora_setti
 
 @Immutable
 data class LumoraSettings(
-    val selectedLookId: String = LumoraLooks.ID_NATURAL,
-    val defaultProfileType: ColorProfileType = ColorProfileType.ADAPTIVE_NATURAL,
-    val defaultIntensity: Float = 0.85f,
+    val selectedLookId: String = LumoraLooks.ID_ORIGINAL,
+    val defaultProfileType: ColorProfileType = ColorProfileType.ORIGINAL,
+    val defaultIntensity: Float = 0f,
     val gridOverlay: GridOverlayMode = GridOverlayMode.NONE,
     val aspectRatio: AspectRatioMode = AspectRatioMode.RATIO_4_3,
     val preserveOriginalCopy: Boolean = true,
@@ -95,17 +95,18 @@ class SettingsRepository(private val context: Context) {
         }
         val legacyType = prefs[Keys.DEFAULT_PROFILE]?.let {
             runCatching { ColorProfileType.valueOf(it) }.getOrNull()
-        } ?: ColorProfileType.ADAPTIVE_NATURAL
+        } ?: ColorProfileType.ORIGINAL
         val lookId = prefs[Keys.SELECTED_LOOK_ID] ?: when (legacyType) {
             ColorProfileType.ORIGINAL -> LumoraLooks.ID_ORIGINAL
+            ColorProfileType.ADAPTIVE_NATURAL -> LumoraLooks.ID_NATURAL
             ColorProfileType.CINEMATIC_PREMIUM -> LumoraLooks.ID_CINEMATIC
             ColorProfileType.ULTRA_VIBRANT -> LumoraLooks.ID_VIVID
-            else -> LumoraLooks.ID_NATURAL
+            else -> LumoraLooks.ID_ORIGINAL
         }
         return LumoraSettings(
             selectedLookId = lookId,
             defaultProfileType = legacyType,
-            defaultIntensity = prefs[Keys.DEFAULT_INTENSITY] ?: 0.85f,
+            defaultIntensity = prefs[Keys.DEFAULT_INTENSITY] ?: if (lookId == LumoraLooks.ID_ORIGINAL) 0f else 0.85f,
             gridOverlay = prefs[Keys.GRID_OVERLAY]?.let {
                 runCatching { GridOverlayMode.valueOf(it) }.getOrNull()
             } ?: GridOverlayMode.NONE,
