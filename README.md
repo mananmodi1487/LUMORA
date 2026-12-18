@@ -4,7 +4,7 @@
   <p><strong>Shoot beautifully. Control everything.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/100%25%20FREE%20FOREVER-No%20Ads%20%E2%80%A2%20No%20Accounts%20%E2%80%A2%20Offline-0F766E?style=for-the-badge" alt="100% Free Forever — No Ads, No Accounts, Offline" />
+    <img src="https://img.shields.io/badge/100%25%20FREE%20FOREVER-No%20Ads%20%E2%80%A2%20No%20Accounts%20%E2%80%A2%20Offline-17191D?style=for-the-badge" alt="100% Free Forever — No Ads, No Accounts, Offline" />
   </p>
 
   <p>
@@ -19,115 +19,92 @@
 
   <br />
 
-  <!-- PRIMARY ONE-CLICK TESTING APK DOWNLOAD -->
+  <!-- PRIMARY ONE-CLICK TESTING / PRE-RELEASE APK DOWNLOAD -->
   <p>
-    <a href="https://github.com/mananmodi1487/LUMORA/releases/download/testing/LUMORA-debug.apk" aria-label="Download Latest Testing APK (LUMORA-debug.apk)">
-      <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20DOWNLOAD%20LATEST%20TESTING%20APK-LUMORA--debug.apk%20(Prerelease)-16A34A?style=for-the-badge&logo=android&logoColor=white" alt="Download Latest Testing APK (LUMORA-debug.apk)" width="340" />
+    <a href="https://github.com/mananmodi1487/LUMORA/releases/download/testing/LUMORA-debug.apk" aria-label="Download Testing / Pre-Release APK (LUMORA-debug.apk)">
+      <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20DOWNLOAD%20TESTING%20APK%20(PRE--RELEASE)-LUMORA--debug.apk-16A34A?style=for-the-badge&logo=android&logoColor=white" alt="Download Testing / Pre-Release APK (LUMORA-debug.apk)" width="360" />
     </a>
   </p>
 
-  <!-- SECONDARY STABLE APK STATUS (INACTIVE UNTIL FIRST SIGNED STABLE RELEASE IS PUBLISHED) -->
+  <!-- SECONDARY STABLE APK BUTTON (UNAVAILABLE UNTIL OFFICIAL SIGNED STABLE RELEASE EXISTS) -->
   <p>
-    <img src="https://img.shields.io/badge/%F0%9F%93%A6%20STABLE%20APK-Not%20Yet%20Published%20(v0.1.0%20Pending%20Release%20Key)-475569?style=for-the-badge" alt="Stable APK not yet published — v0.1.0 pending release signing key" width="340" />
+    <img src="https://img.shields.io/badge/%F0%9F%93%A6%20STABLE%20APK-Unavailable%20(Signed%20Release%20Pending)-475569?style=for-the-badge" alt="Stable APK unavailable until an official signed stable release is published" width="360" />
   </p>
 
   <p>
     <sub>
-      <strong>Testing APK Status:</strong> Automatically published from passing <code>main</code> builds (<code>testing</code> prerelease) &bull;
-      <strong>Stable APK Status:</strong> Pending first signed <code>v0.1.0</code> release (<code>LUMORA-universal.apk</code>)
+      <strong>Available Now:</strong> Verified <a href="https://github.com/mananmodi1487/LUMORA/releases/tag/testing"><code>testing</code> pre-release</a> (<code>LUMORA-debug.apk</code>) &bull;
+      <strong>Stable Release:</strong> Unavailable until an official signed release exists
     </sub>
   </p>
 </div>
 
-### How to Install on Android (30 Seconds)
+### How to Install the Testing APK on Android
 
-1. Tap **DOWNLOAD LATEST TESTING APK** above on your Android phone (`Android 7.0+`).
+1. Tap **DOWNLOAD TESTING APK (PRE-RELEASE)** above on your Android phone (`Android 7.0 / API 24+`).
 2. Open the downloaded **`LUMORA-debug.apk`** file from your browser downloads or Files app.
-3. If Android asks, tap **Settings** and turn on **Allow from this source** for your browser or file manager.
-4. Tap **Install**, open **LUMORA**, and grant **Camera** permission.
+3. If Android prompts you, open **Settings** and enable **Allow from this source** for your browser or file manager.
+4. Tap **Install**, launch **LUMORA**, and grant **Camera** permission.
 
-> **Testing Build Update Notice:** Because automatic testing APKs are signed with a temporary CI debug key, Android may ask you to **uninstall your previous testing build** before installing a newer `LUMORA-debug.apk`. Official **Stable** releases (`LUMORA-universal.apk`) will keep a single permanent signing key for seamless in-place updates once `v0.1.0` is tagged.
+> **Debug Signing Warning (Testing / Pre-Release):** `LUMORA-debug.apk` is a **testing / pre-release build** signed with a temporary CI debug key — not a signed stable release. Android may require you to **uninstall any older testing build** before installing a newer `LUMORA-debug.apk`. Once an official signed **Stable** release is published with a permanent release key, updates will install cleanly in place.
 
 ---
 
-## Testing Builds vs. Stable Releases
+## Testing Build Details & Releases
 
 | Track | Status | Signing Key | Direct APK Asset | Notes |
 | --- | --- | --- | --- | --- |
-| **Testing (`testing` prerelease)** | Auto-published by `Android CI` on `main` | Ephemeral CI debug keystore | [`LUMORA-debug.apk`](https://github.com/mananmodi1487/LUMORA/releases/download/testing/LUMORA-debug.apk) | Latest verified CI build + Rust `.so` libs; may require uninstalling prior build before upgrading |
-| **Stable (`v*` releases)** | Pending first signed tag (`v0.1.0`) | Permanent maintainer release key | `LUMORA-universal.apk` *(button activates after first stable release)* | Planned canonical link: `https://github.com/mananmodi1487/LUMORA/releases/latest/download/LUMORA-universal.apk` ([Release Guide](docs/RELEASE_GUIDE.md)) |
+| **Testing (`testing` pre-release)** | Available — [view release](https://github.com/mananmodi1487/LUMORA/releases/tag/testing) | Temporary CI debug keystore | [`LUMORA-debug.apk`](https://github.com/mananmodi1487/LUMORA/releases/download/testing/LUMORA-debug.apk) | Pre-release debug build with Rust `.so` libs; may require uninstalling prior build before upgrading |
+| **Stable (`v*` releases)** | Unavailable (not yet published) | Permanent maintainer release key | Disabled until first signed release | See [`docs/RELEASE_GUIDE.md`](docs/RELEASE_GUIDE.md) |
 
 - **Package ID:** `io.github.mananmodi1487.lumora`
 - **Current App Version:** `0.1.0` (`versionCode = 1`)
-- **Minimum Android Version:** Android 7.0 Nougat (API 24)
+- **Minimum Android Version:** Android 7.0 Nougat (API 24+)
 - **Supported ABIs:** `arm64-v8a`, `armeabi-v7a`, `x86_64`
 
 ---
 
 ## Philosophy & Free-Forever Commitment
 
-LUMORA exists to give everyday Android photographers, enthusiasts, and mobile filmmakers genuine photographic tone and hardware control without paywalls or surveillance:
+LUMORA is built to be a calm, fast, everyday Android camera with genuinely useful manual tools and honest photography:
 
-- **100% free forever** — every camera mode, color tool, and processing capability is unlocked.
-- **Zero monetization traps** — no ads, no subscriptions, no in-app purchases, no "Pro" lockups.
-- **Zero cloud lock-in** — no accounts, no mandatory internet connection, no Gemini/cloud AI calls, and no `INTERNET` permission in `AndroidManifest.xml`.
-- **Natural computational look** — deterministic color science and multi-frame alignment rather than synthetic AI face/scene fabrication.
+- **100% free forever** — every camera screen, photographic look, and manual control is unlocked.
+- **Zero monetization traps** — no ads, no subscriptions, no in-app purchases, no accounts.
+- **Zero cloud lock-in** — no network calls, no `INTERNET` permission, no cloud AI, and no uploads.
+- **Deterministic photographic looks** — real color matrices, tonal curves, and HSL science applied consistently across live preview and saved JPEG output (no ONNX models or AI upscaling).
 
 ---
 
 ## Screenshots
 
-Verified device screenshots will be stored in [`docs/screenshots/`](docs/screenshots/README.md).  
-No screenshots are included yet because headless CI builds do not have access to physical camera hardware or screen capture, and LUMORA never publishes mocked viewfinder images.
+Verified device screenshots will be stored in [`docs/screenshots/`](docs/screenshots/README.md).
+No screenshots are included yet because headless CI builds do not have physical camera hardware, and LUMORA never publishes mocked viewfinder images.
 
 ---
 
-## Feature Status Matrix
+## What's Inside
 
-LUMORA strictly distinguishes shipped features from experimental subsystems and upcoming work:
+### Dedicated Camera Screens
 
-### Implemented
+- **Photo (`PhotoCameraScreen`)** — Default home screen focused on fast everyday photography: clean viewfinder, minimal top bar (`Flash`, separate continuous `Torch`, `Timer`, `Settings`), tap-to-focus with exposure ring, vertical EV drag, compact zoom bar separating optical physical lenses from digital zoom stops up to the hardware maximum, `Looks` shortcut, central spring shutter, `Pro` shortcut, camera switch, and clean mode strip (`Photo`, `Portrait`, `Night`, `Video`).
+- **Video (`VideoCameraScreen`)** — Interactive cinema-inspired HUD strip (`LENS`, `FPS`, `SHUTTER`, `ISO`, `WB`) that expands inline on tap and hides/shows on swipe, recording timer indicator, microphone audio toggle, resolution (`720p`/`1080p`/`4K`), EIS stabilization, and dedicated continuous torch.
+- **Looks (`LooksScreen`)** — Dedicated live-preview preset studio showing all **12 built-in photographic looks** (`Original`, `Natural`, `Clean`, `Warm Portrait`, `Golden Hour`, `Soft Matte`, `Film 400`, `Cinematic`, `Vivid`, `Cool Night`, `Monochrome`, `Noir`) plus saved custom looks with real downsampled live-scene snapshot thumbnails, intensity slider, Reset, Original, and Save Custom Look.
+- **Pro (`ProCameraScreen`)** — Dedicated manual photography screen with ISO, shutter speed, EV compensation, manual focus distance, white balance presets, AE/AF/AWB locks, optional live RGB histogram, optional focus peaking, physical lens selector, and an explicit **Pro High Resolution** toggle (with notice that max-resolution capture takes longer than everyday mode).
 
-- **CameraX Hardware Pipeline (`LumoraCameraController`)**
-  - Strict pipeline split: normal `PHOTO` (`AUTO`, `PORTRAIT`, `NIGHT`) binds only `Preview` + `ImageCapture` (no background `ImageAnalysis`); `VIDEO` binds only `Preview` + `VideoCapture`.
-  - Adaptive `PERFORMANCE` `Preview` stream (`720p` on low/standard RAM tiers, `1080p` on high RAM tiers) with `EDGE_MODE_FAST` and `NOISE_REDUCTION_MODE_FAST` for responsive live viewfinding.
-  - Capture Priority options: **Speed (Default)** (`CAPTURE_MODE_MINIMIZE_LATENCY`, JPEG 95) and **Pro Quality** (`CAPTURE_MODE_MAXIMIZE_QUALITY`, JPEG up to 100) with independent full-sensor `HIGHEST_AVAILABLE_STRATEGY`.
-  - Conditional throttled `320×240` `ImageAnalysis` (`STRATEGY_KEEP_ONLY_LATEST`) attached only when Live Histogram (2–4 Hz), Focus Peaking (~4.5 Hz), or Moon Scene Detection (1–2 Hz) is active.
-  - Hardware-exposed lens pills (no synthetic digital zoom pills on single-sensor hardware), video capture, flash modes (`OFF`, `ON`, `AUTO`, `TORCH`), capture timer, aspect ratio switcher, composition grids, hardware orientation horizon level, and debug-only (`BuildConfig.DEBUG`) frame-metrics Diagnostics HUD.
-- **Color Grading & Look Studio**
-  - Built-in photographic looks including **Adaptive Natural**, **Cinematic**, **Ultra Vibrant**, and monochrome/film-inspired presets.
-  - Parametric adjustments: exposure, contrast, highlights, shadows, temperature, tint, vibrance, saturation, clarity, vignette, and film grain.
-  - RGB / Luma tonal curves, 8-channel HSL mixer, live RGB/luminance histogram, and image statistics.
-  - Custom preset serialization & sharing via local JSON profiles (`ProfileSerialization`).
-- **Pro Manual Controls**
-  - Manual ISO, shutter exposure duration, manual focus distance slider, white balance presets & Kelvin temperature, and EV exposure compensation (gated transparently against per-device `CameraCharacteristics` capabilities).
-- **Bounded-Tile Memory Safety (`MemoryBudgetManager`)**
-  - Inspects `ActivityManager.memoryClass`, `isLowRamDevice`, and live `availMem` without relying on `android:largeHeap`.
-  - Runs color grading in bounded `512px` tiles (`BitmapProcessingHelper`) and multi-frame drizzle alignment in `128px–256px` tiles with reused scratch buffers, strict cancellation, and prompt bitmap/buffer cleanup.
-- **Local Gallery & Privacy-Hardened Storage**
-  - On-device Room database + MediaStore gallery preview and DataStore preferences; zero cloud sync.
-  - `android:allowBackup="false"` plus explicit exclusions in `backup_rules.xml` and Android 12+ `data_extraction_rules.xml` (`<cloud-backup>` and `<device-transfer>`).
+### Fast Capture & Imaging Pipeline
 
-### Experimental
+- **Everyday Fast Capture (Default):** `CAPTURE_MODE_MINIMIZE_LATENCY`, ~12 MP binned output (`4000×3000` / `4000×2250`), single-frame capture, JPEG 95 — zero burst or AI overhead in standard Photo mode.
+- **Pro High Resolution (Opt-In):** Max sensor resolution and `CAPTURE_MODE_MAXIMIZE_QUALITY` when explicitly enabled in Pro mode or Settings.
+- **Night Mode:** Bounded, cancellable 4-frame 1× exposure alignment on-device.
+- **Honest Zoom & Lighting:** Uncapped hardware `maxZoomRatio` / `maxDigitalZoom` discovery separating optical physical lenses from digital stops; strictly separated still-photo `Flash` (`Off` / `Auto` / `On`) and continuous `Torch` synced to real hardware state (including API 33+ torch strength discovery).
+- **Non-Destructive Editor & Local Gallery:** Hold-to-compare before/after, curves, 8-channel HSL, custom look CRUD, MediaStore storage (`Pictures/Lumora`, `Movies/Lumora`), and Room + DataStore persistence.
+- **Rust Native Color Engine (`lumora_engine`):** Implements color grading, RGB curves, 8-channel HSL, histogram, and image statistics via JNI (`arm64-v8a`, `armeabi-v7a`, `x86_64`) with seamless Kotlin fallback when `.so` binaries are absent.
 
-- **Rust Native Computational Engine (`lumora_engine`)**
-  - Rust crate (`lumora_engine/Cargo.toml`) implementing Adaptive Natural, Cinematic, Ultra Vibrant, RGB curves, 8-channel HSL, histogram, image statistics, and JNI FFI (`Java_io_github_mananmodi1487_lumora_processing_LumoraJniBridge_*`).
-  - Compiled for `arm64-v8a`, `armeabi-v7a`, and `x86_64` in CI via `./scripts/build_rust_android.sh`.
-  - **Runtime behavior:** If `liblumora_engine.so` is absent in a local NDK-less build, `RustLumoraProcessingEngine` automatically falls back to `KotlinLumoraProcessingEngine` and reports status accurately.
-- **Moon Mode**
-  - Connected-component bright-region detector scoring circularity, edge sharpness, and scene contrast alongside telephoto zoom and 8–12 frame burst alignment.
-- **AI Super-Resolution via Local ONNX Runtime (`OnnxSuperResInference`)**
-  - Strictly lazy-loaded, offline, and optional (`com.microsoft.onnxruntime:onnxruntime-android:1.20.0`) with JSON sidecar caching (`lumora_sr_model.meta.json`) so `OrtEnvironment` never initializes during camera startup.
-  - Validates user-imported `.onnx` models for 4D NCHW (`[1/-1, 3, H, W]`), `FLOAT32` tensors, RGB `[0..1]` normalization, and `2×`–`4×` scale factors before executing tiled inference.
-  - **No neural network weights are bundled** with LUMORA. Shows **"AI model not installed"** when no compatible model is imported.
+### Privacy-Hardened Offline Architecture
 
-### Planned
-
-- Direct Camera2 `RAW_SENSOR` / DNG capture & 16-bit linear processing path.
-- Expanded physical-device calibration profiles for multi-camera switching and Moon Mode tuning.
-- Verified real-device screenshot gallery in `docs/screenshots/`.
-- Reproducible build metadata for F-Droid distribution.
-- Community-contributed translations (`strings.xml`).
+- Zero `INTERNET`, `ACCESS_NETWORK_STATE`, location, or broad media storage permissions.
+- `android:allowBackup="false"` plus explicit exclusions in `backup_rules.xml` and Android 12+ `data_extraction_rules.xml`.
+- Neutral dark design system (`#050506`, `#090A0C`, `#17191D`, `#F8F8FA`, `#A5A8AE`, `#FF453A`) with reduced-motion support (`ValueAnimator.areAnimatorsEnabled()`).
 
 ---
 
@@ -165,16 +142,15 @@ Output path: `app/build/outputs/apk/debug/app-debug.apk`. For permanent release 
 ```text
 LUMORA/
 ├── app/src/main/java/io/github/mananmodi1487/lumora/
-│   ├── camera/          # CameraX streams, Camera2 capability discovery, orientation level sensor
-│   ├── processing/      # RustLumoraProcessingEngine, LumoraJniBridge, Kotlin fallback,
-│   │                    # MultiFrameSuperResEngine, OnnxSuperResInference, MemoryBudgetManager, LiveFrameAnalyzer
+│   ├── camera/          # CameraX streams, Camera2 capability/zoom/torch discovery, level sensor
+│   ├── processing/      # RustLumoraProcessingEngine, Kotlin fallback, LookThumbnailGenerator, MemoryBudgetManager
 │   ├── data/            # Room database, MediaStore photo/video repository, DataStore settings, JSON profiles
-│   ├── domain/model/    # Color presets, curves, HSL parameters, capture & UI state models
-│   └── ui/              # Jetpack Compose Material 3 viewfinder, Pro sheet, Color Studio, Gallery, Settings
+│   ├── domain/model/    # 12 photographic looks, curves, HSL parameters, capture & UI state models
+│   └── ui/              # Dedicated Photo, Video, Looks, Pro, Gallery, Editor, Settings & Capabilities screens
 ├── lumora_engine/       # Rust computational photography crate (color/, image/, ffi/)
 ├── scripts/             # Android NDK cross-compilation helper (build_rust_android.sh)
-├── docs/                # Performance audit (PERFORMANCE_AUDIT.md), release guide & future screenshots
-└── .github/workflows/   # Automated Android CI (+ testing prerelease) & signed Stable Release workflows
+├── docs/                # Release guide & future screenshots
+└── .github/workflows/   # Automated Android CI (+ testing pre-release) & signed Stable Release workflows
 ```
 
 ---
@@ -187,9 +163,9 @@ LUMORA processes every frame locally on your smartphone. See [`PRIVACY.md`](PRIV
 | --- | --- | --- |
 | `android.permission.CAMERA` | Required to open device lenses, render the live viewfinder, and capture photos/video | Core camera usage |
 | `android.permission.RECORD_AUDIO` | Captures microphone audio during video recording | Yes (only needed for video audio) |
-| `android.permission.VIBRATE` | Subtle tactile haptic ticks on shutter, zoom detents, and horizon level lock | System normal permission |
+| `android.permission.VIBRATE` | Subtle tactile haptic feedback on shutter and controls | System normal permission |
 
-LUMORA declares **no** `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_FINE_LOCATION`, or broad media storage (`READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE`) permissions, and explicitly disables cloud backup and Android 12+ Device-to-Device transfer of private app storage.
+LUMORA declares **no** `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_FINE_LOCATION`, or broad media storage (`READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE`) permissions.
 
 ---
 

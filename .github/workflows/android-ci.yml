@@ -236,7 +236,7 @@ jobs:
         run: |
           gh release view testing --json name,isPrerelease,assets --jq '{name, isPrerelease, assets: [.assets[].name]}'
           URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/testing/LUMORA-debug.apk"
-          curl -fSL -I "$URL" | head -n 10
+          curl --fail --silent --show-error --location --head --output /dev/null --write-out 'HTTP: %{http_code}\nFinal URL: %{url_effective}\nContent type: %{content_type}\n' "$URL"
 
       - name: Clean up temporary CI debug keystore
         if: always()

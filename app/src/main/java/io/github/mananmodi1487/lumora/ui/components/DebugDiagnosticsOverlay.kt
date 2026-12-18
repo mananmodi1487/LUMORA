@@ -21,17 +21,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.mananmodi1487.lumora.BuildConfig
 import io.github.mananmodi1487.lumora.ui.theme.FocusGreen
-import io.github.mananmodi1487.lumora.ui.theme.LumoraAmberBright
-import io.github.mananmodi1487.lumora.ui.theme.OpticalCyan
-import io.github.mananmodi1487.lumora.ui.theme.OpticalMuted
-import io.github.mananmodi1487.lumora.ui.theme.OpticalSilver
+import io.github.mananmodi1487.lumora.ui.theme.PearlWhite
+import io.github.mananmodi1487.lumora.ui.theme.RecordCrimson
+import io.github.mananmodi1487.lumora.ui.theme.TitaniumGrey
 import io.github.mananmodi1487.lumora.ui.viewmodel.PerformanceDiagnosticsSnapshot
 
 /**
  * Debug-only live performance diagnostics overlay ([BuildConfig.DEBUG]).
- * Measures real UI dropped frames using [Window.OnFrameMetricsAvailableListener] (API 24+),
- * live CameraX preview FPS/bind latency, ImageAnalysis timing, capture-to-save duration,
- * and heap/RAM headroom. Completely stripped from release builds.
+ * Completely hidden in consumer UI and release builds.
  */
 @Composable
 fun DebugDiagnosticsOverlay(
@@ -83,32 +80,35 @@ fun DebugDiagnosticsOverlay(
         ) {
             val fpsText = if (snapshot.previewFps >= 1f) "${snapshot.previewFps.toInt()} fps" else "-- fps"
             Text(
-                text = "PERF HUD · ${snapshot.previewResolution} @ $fpsText",
+                text = "DEBUG · ${snapshot.previewResolution} @ $fpsText",
                 style = MaterialTheme.typography.labelSmall,
-                color = OpticalCyan
+                color = PearlWhite
             )
             Text(
-                text = "Bind ${snapshot.cameraBindMs}ms · Analysis ${if (snapshot.analysisBound) "${snapshot.analysisDurationMs}ms" else "UNBOUND"}",
+                text = "Bind ${snapshot.cameraBindMs}ms · Analysis ${if (snapshot.analysisBound) "${snapshot.analysisDurationMs}ms" else "OFF"}",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (!snapshot.analysisBound) FocusGreen else OpticalSilver
+                color = if (!snapshot.analysisBound) FocusGreen else PearlWhite
             )
-            val savePart = if (snapshot.lastCaptureToSaveMs > 0L) "${snapshot.lastCaptureToSaveMs}ms" else "--"
-            val srPart = if (snapshot.lastSuperResMs > 0L) "${snapshot.lastSuperResMs}ms" else "--"
+            val shutterText = if (snapshot.lastShutterToCaptureMs > 0L) "${snapshot.lastShutterToCaptureMs}ms" else "--"
+            val saveText = if (snapshot.lastCaptureToSaveMs > 0L) "${snapshot.lastCaptureToSaveMs}ms" else "--"
+            val procText = if (snapshot.lastProcessingMs > 0L) "${snapshot.lastProcessingMs}ms" else "--"
             Text(
-                text = "Save $savePart · SR $srPart · UI drop ${snapshot.droppedUiFrames}/${snapshot.totalUiFrames}",
+                text = "Shutter $shutterText · Proc $procText · Save $saveText",
                 style = MaterialTheme.typography.labelSmall,
-                color = LumoraAmberBright
-            )
-            Text(
-                text = "Heap ${snapshot.heapUsedMb}/${snapshot.heapMaxMb}MB · Free ${snapshot.systemAvailMb}MB",
-                style = MaterialTheme.typography.labelSmall,
-                color = OpticalMuted
+                color = PearlWhite
             )
             Text(
-                text = snapshot.engineMode.take(42),
+                text = "Drop ${snapshot.droppedUiFrames}/${snapshot.totalUiFrames} · Heap ${snapshot.heapUsedMb}/${snapshot.heapMaxMb}MB",
                 style = MaterialTheme.typography.labelSmall,
-                color = OpticalMuted
+                color = TitaniumGrey
             )
+            if (!snapshot.lastError.isNullOrBlank()) {
+                Text(
+                    text = "Err: ${snapshot.lastError.take(36)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RecordCrimson
+                )
+            }
         }
     }
 }

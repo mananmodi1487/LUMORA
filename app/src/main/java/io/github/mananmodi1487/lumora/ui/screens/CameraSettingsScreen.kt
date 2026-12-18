@@ -37,9 +37,9 @@ import io.github.mananmodi1487.lumora.R
 import io.github.mananmodi1487.lumora.data.LumoraSettings
 import io.github.mananmodi1487.lumora.domain.model.AspectRatioMode
 import io.github.mananmodi1487.lumora.domain.model.CapturePriority
-import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
 import io.github.mananmodi1487.lumora.domain.model.ExportQuality
 import io.github.mananmodi1487.lumora.domain.model.GridOverlayMode
+import io.github.mananmodi1487.lumora.domain.model.LumoraLooks
 import io.github.mananmodi1487.lumora.ui.components.GlassChipButton
 import io.github.mananmodi1487.lumora.ui.components.GlassIconButton
 import io.github.mananmodi1487.lumora.ui.components.GlassPanel
@@ -156,23 +156,25 @@ fun CameraSettingsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("COLOR ENGINE DEFAULTS", style = MaterialTheme.typography.labelSmall, color = OpticalMuted)
+                        Text("DEFAULT PHOTOGRAPHIC LOOK", style = MaterialTheme.typography.labelSmall, color = OpticalMuted)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf(
-                                ColorProfileType.ADAPTIVE_NATURAL,
-                                ColorProfileType.CINEMATIC_PREMIUM,
-                                ColorProfileType.ULTRA_VIBRANT,
-                                ColorProfileType.ORIGINAL
-                            ).forEach { type ->
+                            LumoraLooks.allBuiltIn(settings.defaultIntensity).forEach { look ->
                                 GlassChipButton(
-                                    label = type.displayName,
-                                    selected = settings.defaultProfileType == type,
-                                    onClick = { onUpdateSettings { it.copy(defaultProfileType = type) } }
+                                    label = look.name,
+                                    selected = settings.selectedLookId == look.profileId,
+                                    onClick = {
+                                        onUpdateSettings {
+                                            it.copy(
+                                                selectedLookId = look.profileId,
+                                                defaultProfileType = look.profileType
+                                            )
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -238,7 +240,7 @@ fun CameraSettingsScreen(
                             color = OpticalMuted
                         )
 
-                        Text("JPEG Export Quality (Pro Quality Mode)", style = MaterialTheme.typography.bodyMedium, color = OpticalSilver)
+                        Text("JPEG Export Quality (Pro High Resolution)", style = MaterialTheme.typography.bodyMedium, color = OpticalSilver)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)

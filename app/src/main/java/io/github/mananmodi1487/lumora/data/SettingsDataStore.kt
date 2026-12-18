@@ -12,6 +12,7 @@ import io.github.mananmodi1487.lumora.domain.model.CapturePriority
 import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
 import io.github.mananmodi1487.lumora.domain.model.ExportQuality
 import io.github.mananmodi1487.lumora.domain.model.GridOverlayMode
+import io.github.mananmodi1487.lumora.domain.model.LumoraLooks
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -19,16 +20,17 @@ private val Context.lumoraDataStore by preferencesDataStore(name = "lumora_setti
 
 @Immutable
 data class LumoraSettings(
+    val selectedLookId: String = LumoraLooks.ID_NATURAL,
     val defaultProfileType: ColorProfileType = ColorProfileType.ADAPTIVE_NATURAL,
     val defaultIntensity: Float = 0.85f,
-    val gridOverlay: GridOverlayMode = GridOverlayMode.THIRDS,
+    val gridOverlay: GridOverlayMode = GridOverlayMode.NONE,
     val aspectRatio: AspectRatioMode = AspectRatioMode.RATIO_4_3,
     val preserveOriginalCopy: Boolean = true,
     val mirrorFrontCamera: Boolean = true,
     val showHistogramInAuto: Boolean = false,
-    val showLevelIndicator: Boolean = true,
+    val showLevelIndicator: Boolean = false,
     val hapticShutter: Boolean = true,
-    val capturePriority: CapturePriority = CapturePriority.SPEED,
+    val capturePriority: CapturePriority = CapturePriority.EVERYDAY_FAST,
     val exportQuality: ExportQuality = ExportQuality.HIGH,
     val thermalBalancedProcessing: Boolean = true,
     val showDiagnosticsHud: Boolean = false
@@ -37,6 +39,7 @@ data class LumoraSettings(
 class SettingsRepository(private val context: Context) {
 
     private object Keys {
+        val SELECTED_LOOK_ID = stringPreferencesKey("selected_look_id")
         val DEFAULT_PROFILE = stringPreferencesKey("default_profile")
         val DEFAULT_INTENSITY = floatPreferencesKey("default_intensity")
         val GRID_OVERLAY = stringPreferencesKey("grid_overlay")
@@ -53,61 +56,14 @@ class SettingsRepository(private val context: Context) {
     }
 
     val settingsFlow: Flow<LumoraSettings> = context.lumoraDataStore.data.map { prefs ->
-        LumoraSettings(
-            defaultProfileType = prefs[Keys.DEFAULT_PROFILE]?.let {
-                runCatching { ColorProfileType.valueOf(it) }.getOrNull()
-            } ?: ColorProfileType.ADAPTIVE_NATURAL,
-            defaultIntensity = prefs[Keys.DEFAULT_INTENSITY] ?: 0.85f,
-            gridOverlay = prefs[Keys.GRID_OVERLAY]?.let {
-                runCatching { GridOverlayMode.valueOf(it) }.getOrNull()
-            } ?: GridOverlayMode.THIRDS,
-            aspectRatio = prefs[Keys.ASPECT_RATIO]?.let {
-                runCatching { AspectRatioMode.valueOf(it) }.getOrNull()
-            } ?: AspectRatioMode.RATIO_4_3,
-            preserveOriginalCopy = prefs[Keys.PRESERVE_ORIGINAL] ?: true,
-            mirrorFrontCamera = prefs[Keys.MIRROR_FRONT] ?: true,
-            showHistogramInAuto = prefs[Keys.SHOW_HISTOGRAM_AUTO] ?: false,
-            showLevelIndicator = prefs[Keys.SHOW_LEVEL] ?: true,
-            hapticShutter = prefs[Keys.HAPTIC_SHUTTER] ?: true,
-            capturePriority = prefs[Keys.CAPTURE_PRIORITY]?.let {
-                runCatching { CapturePriority.valueOf(it) }.getOrNull()
-            } ?: CapturePriority.SPEED,
-            exportQuality = prefs[Keys.EXPORT_QUALITY]?.let {
-                runCatching { ExportQuality.valueOf(it) }.getOrNull()
-            } ?: ExportQuality.HIGH,
-            thermalBalancedProcessing = prefs[Keys.THERMAL_BALANCED] ?: true,
-            showDiagnosticsHud = prefs[Keys.SHOW_DIAGNOSTICS_HUD] ?: false
-        )
+        decode(prefs)
     }
 
     suspend fun update(transform: (LumoraSettings) -> LumoraSettings) {
         context.lumoraDataStore.edit { prefs ->
-            val current = LumoraSettings(
-                defaultProfileType = prefs[Keys.DEFAULT_PROFILE]?.let {
-                    runCatching { ColorProfileType.valueOf(it) }.getOrNull()
-                } ?: ColorProfileType.ADAPTIVE_NATURAL,
-                defaultIntensity = prefs[Keys.DEFAULT_INTENSITY] ?: 0.85f,
-                gridOverlay = prefs[Keys.GRID_OVERLAY]?.let {
-                    runCatching { GridOverlayMode.valueOf(it) }.getOrNull()
-                } ?: GridOverlayMode.THIRDS,
-                aspectRatio = prefs[Keys.ASPECT_RATIO]?.let {
-                    runCatching { AspectRatioMode.valueOf(it) }.getOrNull()
-                } ?: AspectRatioMode.RATIO_4_3,
-                preserveOriginalCopy = prefs[Keys.PRESERVE_ORIGINAL] ?: true,
-                mirrorFrontCamera = prefs[Keys.MIRROR_FRONT] ?: true,
-                showHistogramInAuto = prefs[Keys.SHOW_HISTOGRAM_AUTO] ?: false,
-                showLevelIndicator = prefs[Keys.SHOW_LEVEL] ?: true,
-                hapticShutter = prefs[Keys.HAPTIC_SHUTTER] ?: true,
-                capturePriority = prefs[Keys.CAPTURE_PRIORITY]?.let {
-                    runCatching { CapturePriority.valueOf(it) }.getOrNull()
-                } ?: CapturePriority.SPEED,
-                exportQuality = prefs[Keys.EXPORT_QUALITY]?.let {
-                    runCatching { ExportQuality.valueOf(it) }.getOrNull()
-                } ?: ExportQuality.HIGH,
-                thermalBalancedProcessing = prefs[Keys.THERMAL_BALANCED] ?: true,
-                showDiagnosticsHud = prefs[Keys.SHOW_DIAGNOSTICS_HUD] ?: false
-            )
+            val current = decode(prefs)
             val next = transform(current)
+            prefs[Keys.SELECTED_LOOK_ID] = next.selectedLookId
             prefs[Keys.DEFAULT_PROFILE] = next.defaultProfileType.name
             prefs[Keys.DEFAULT_INTENSITY] = next.defaultIntensity
             prefs[Keys.GRID_OVERLAY] = next.gridOverlay.name
@@ -122,5 +78,45 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.THERMAL_BALANCED] = next.thermalBalancedProcessing
             prefs[Keys.SHOW_DIAGNOSTICS_HUD] = next.showDiagnosticsHud
         }
+    }
+
+    private fun decode(prefs: androidx.datastore.preferences.core.Preferences): LumoraSettings {
+        val rawPriority = prefs[Keys.CAPTURE_PRIORITY]
+        val priority = when (rawPriority) {
+            "PRO_QUALITY", "PRO_HIGH_RES" -> CapturePriority.PRO_HIGH_RES
+            "SPEED", "EVERYDAY_FAST" -> CapturePriority.EVERYDAY_FAST
+            else -> CapturePriority.EVERYDAY_FAST
+        }
+        val legacyType = prefs[Keys.DEFAULT_PROFILE]?.let {
+            runCatching { ColorProfileType.valueOf(it) }.getOrNull()
+        } ?: ColorProfileType.ADAPTIVE_NATURAL
+        val lookId = prefs[Keys.SELECTED_LOOK_ID] ?: when (legacyType) {
+            ColorProfileType.ORIGINAL -> LumoraLooks.ID_ORIGINAL
+            ColorProfileType.CINEMATIC_PREMIUM -> LumoraLooks.ID_CINEMATIC
+            ColorProfileType.ULTRA_VIBRANT -> LumoraLooks.ID_VIVID
+            else -> LumoraLooks.ID_NATURAL
+        }
+        return LumoraSettings(
+            selectedLookId = lookId,
+            defaultProfileType = legacyType,
+            defaultIntensity = prefs[Keys.DEFAULT_INTENSITY] ?: 0.85f,
+            gridOverlay = prefs[Keys.GRID_OVERLAY]?.let {
+                runCatching { GridOverlayMode.valueOf(it) }.getOrNull()
+            } ?: GridOverlayMode.NONE,
+            aspectRatio = prefs[Keys.ASPECT_RATIO]?.let {
+                runCatching { AspectRatioMode.valueOf(it) }.getOrNull()
+            } ?: AspectRatioMode.RATIO_4_3,
+            preserveOriginalCopy = prefs[Keys.PRESERVE_ORIGINAL] ?: true,
+            mirrorFrontCamera = prefs[Keys.MIRROR_FRONT] ?: true,
+            showHistogramInAuto = prefs[Keys.SHOW_HISTOGRAM_AUTO] ?: false,
+            showLevelIndicator = prefs[Keys.SHOW_LEVEL] ?: false,
+            hapticShutter = prefs[Keys.HAPTIC_SHUTTER] ?: true,
+            capturePriority = priority,
+            exportQuality = prefs[Keys.EXPORT_QUALITY]?.let {
+                runCatching { ExportQuality.valueOf(it) }.getOrNull()
+            } ?: ExportQuality.HIGH,
+            thermalBalancedProcessing = prefs[Keys.THERMAL_BALANCED] ?: true,
+            showDiagnosticsHud = prefs[Keys.SHOW_DIAGNOSTICS_HUD] ?: false
+        )
     }
 }

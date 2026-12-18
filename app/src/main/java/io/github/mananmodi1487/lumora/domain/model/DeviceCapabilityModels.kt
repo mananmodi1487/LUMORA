@@ -2,11 +2,18 @@ package io.github.mananmodi1487.lumora.domain.model
 
 import androidx.compose.runtime.Immutable
 
-enum class DeviceRamTier(val label: String, val supports4xSuperRes: Boolean, val supportsNeuralSr: Boolean) {
-    LOW("Low RAM (< 3 GB)", supports4xSuperRes = false, supportsNeuralSr = false),
-    STANDARD("Standard RAM (3–5.5 GB)", supports4xSuperRes = false, supportsNeuralSr = true),
-    HIGH("High RAM (6+ GB)", supports4xSuperRes = true, supportsNeuralSr = true)
+enum class DeviceRamTier(val label: String) {
+    LOW("Low RAM (< 3 GB)"),
+    STANDARD("Standard RAM (3–5.5 GB)"),
+    HIGH("High RAM (6+ GB)")
 }
+
+@Immutable
+data class PhysicalLensDetail(
+    val cameraId: String,
+    val focalLengthMm: Float,
+    val equivalentZoomRatio: Float
+)
 
 @Immutable
 data class CameraSensorCapability(
@@ -23,6 +30,8 @@ data class CameraSensorCapability(
     val minimumFocusDistance: Float,
     val supportsRawDng: Boolean,
     val supportsFlash: Boolean,
+    val maxTorchStrengthLevel: Int = 1,
+    val defaultTorchStrengthLevel: Int = 1,
     val supportsAutofocus: Boolean,
     val supportedFocalLengthsMm: List<Float>,
     val maxPhotoWidth: Int,
@@ -33,12 +42,17 @@ data class CameraSensorCapability(
     val supportsLogicalMultiCamera: Boolean,
     val physicalCameraIds: List<String>,
     val physicalFocalLengthsMm: List<Float> = emptyList(),
+    val physicalLenses: List<PhysicalLensDetail> = emptyList(),
     val evRangeMin: Int,
     val evRangeMax: Int,
     val evStep: Float,
     val minZoomRatio: Float = 1f,
-    val maxZoomRatio: Float = 4f
+    val maxZoomRatio: Float = 4f,
+    val maxDigitalZoom: Float = 4f
 ) {
+    val supportsTorchStrength: Boolean
+        get() = supportsFlash && maxTorchStrengthLevel > 1
+
     val maxMegapixelsText: String
         get() = if (maxPhotoWidth > 0 && maxPhotoHeight > 0) {
             val mp = (maxPhotoWidth.toLong() * maxPhotoHeight.toLong()) / 1_000_000.0

@@ -15,19 +15,25 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import io.github.mananmodi1487.lumora.ui.screens.CameraHomeScreen
 import io.github.mananmodi1487.lumora.ui.screens.CameraSettingsScreen
 import io.github.mananmodi1487.lumora.ui.screens.CustomProfileManagerScreen
 import io.github.mananmodi1487.lumora.ui.screens.DeviceCapabilitiesScreen
 import io.github.mananmodi1487.lumora.ui.screens.GalleryScreen
+import io.github.mananmodi1487.lumora.ui.screens.LooksScreen
+import io.github.mananmodi1487.lumora.ui.screens.PhotoCameraScreen
 import io.github.mananmodi1487.lumora.ui.screens.PhotoDetailsScreen
 import io.github.mananmodi1487.lumora.ui.screens.PhotoEditorScreen
+import io.github.mananmodi1487.lumora.ui.screens.ProCameraScreen
+import io.github.mananmodi1487.lumora.ui.screens.VideoCameraScreen
 import io.github.mananmodi1487.lumora.ui.theme.LumoraCameraTheme
 import io.github.mananmodi1487.lumora.ui.viewmodel.CameraViewModel
 import io.github.mananmodi1487.lumora.ui.viewmodel.EditorViewModel
 
 object LumoraRoutes {
-    const val CAMERA_HOME = "camera_home"
+    const val PHOTO = "photo"
+    const val VIDEO = "video"
+    const val LOOKS = "looks"
+    const val PRO = "pro"
     const val GALLERY = "gallery"
     const val PHOTO_DETAILS = "photo_details/{photoId}"
     const val PHOTO_EDITOR = "photo_editor/{photoId}"
@@ -66,15 +72,41 @@ fun LumoraAppNavHost(container: LumoraAppContainer) {
 
     NavHost(
         navController = navController,
-        startDestination = LumoraRoutes.CAMERA_HOME
+        startDestination = LumoraRoutes.PHOTO
     ) {
-        composable(LumoraRoutes.CAMERA_HOME) {
-            CameraHomeScreen(
+        composable(LumoraRoutes.PHOTO) {
+            PhotoCameraScreen(
                 viewModel = cameraViewModel,
+                onOpenVideo = { navController.navigate(LumoraRoutes.VIDEO) },
+                onOpenLooks = { navController.navigate(LumoraRoutes.LOOKS) },
+                onOpenPro = { navController.navigate(LumoraRoutes.PRO) },
                 onOpenGallery = { navController.navigate(LumoraRoutes.GALLERY) },
-                onOpenSettings = { navController.navigate(LumoraRoutes.SETTINGS) },
-                onOpenProfiles = { navController.navigate(LumoraRoutes.PROFILES) },
-                onOpenCapabilities = { navController.navigate(LumoraRoutes.CAPABILITIES) }
+                onOpenSettings = { navController.navigate(LumoraRoutes.SETTINGS) }
+            )
+        }
+
+        composable(LumoraRoutes.VIDEO) {
+            VideoCameraScreen(
+                viewModel = cameraViewModel,
+                onBackToPhoto = { navController.popBackStack() },
+                onOpenGallery = { navController.navigate(LumoraRoutes.GALLERY) },
+                onOpenSettings = { navController.navigate(LumoraRoutes.SETTINGS) }
+            )
+        }
+
+        composable(LumoraRoutes.LOOKS) {
+            LooksScreen(
+                viewModel = cameraViewModel,
+                onDone = { navController.popBackStack() }
+            )
+        }
+
+        composable(LumoraRoutes.PRO) {
+            ProCameraScreen(
+                viewModel = cameraViewModel,
+                onBackToPhoto = { navController.popBackStack() },
+                onOpenGallery = { navController.navigate(LumoraRoutes.GALLERY) },
+                onOpenSettings = { navController.navigate(LumoraRoutes.SETTINGS) }
             )
         }
 
@@ -134,8 +166,8 @@ fun LumoraAppNavHost(container: LumoraAppContainer) {
                 activeProfile = uiState.activeGradeParams,
                 customProfiles = customProfiles,
                 onBack = { navController.popBackStack() },
-                onActivateBuiltIn = { type ->
-                    cameraViewModel.selectBuiltInProfile(type)
+                onActivateBuiltIn = { look ->
+                    cameraViewModel.selectLook(look, persist = true)
                     navController.popBackStack()
                 },
                 onActivateCustom = { profile ->

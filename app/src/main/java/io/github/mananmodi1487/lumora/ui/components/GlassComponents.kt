@@ -1,9 +1,8 @@
 package io.github.mananmodi1487.lumora.ui.components
 
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,24 +48,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.mananmodi1487.lumora.ui.theme.CharcoalElevated
 import io.github.mananmodi1487.lumora.ui.theme.GlassBorder
+import io.github.mananmodi1487.lumora.ui.theme.GlassBorderHighlight
 import io.github.mananmodi1487.lumora.ui.theme.GlassSurface
+import io.github.mananmodi1487.lumora.ui.theme.GlassSurfaceActive
 import io.github.mananmodi1487.lumora.ui.theme.GlassSurfaceStrong
-import io.github.mananmodi1487.lumora.ui.theme.LumoraAmber
-import io.github.mananmodi1487.lumora.ui.theme.LumoraAmberBright
+import io.github.mananmodi1487.lumora.ui.theme.GlassSurfaceSubtle
+import io.github.mananmodi1487.lumora.ui.theme.LocalReducedMotion
+import io.github.mananmodi1487.lumora.ui.theme.LumoraMotion
 import io.github.mananmodi1487.lumora.ui.theme.ObsidianBlack
-import io.github.mananmodi1487.lumora.ui.theme.OpticalMuted
-import io.github.mananmodi1487.lumora.ui.theme.OpticalSilver
+import io.github.mananmodi1487.lumora.ui.theme.PearlWhite
 import io.github.mananmodi1487.lumora.ui.theme.RecordCrimson
-
-private val PanelBgRegular = GlassSurface
-private val PanelBgStrong = GlassSurfaceStrong
-private val PanelBorderRegular = GlassBorder
-private val IconBgDisabled = Color(0x3314171E)
-private val IconBgActive = Color(0x3DF5B841)
-private val IconBgDefault = Color(0x88141820)
-private val ChipBgDisabled = Color(0x3312151C)
-private val ChipBgDefault = Color(0x80161B23)
-private val ShutterOuterFill = Color(0x28FFFFFF)
+import io.github.mananmodi1487.lumora.ui.theme.TitaniumGrey
 
 @Composable
 fun GlassPanel(
@@ -78,8 +70,8 @@ fun GlassPanel(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(if (strong) PanelBgStrong else PanelBgRegular)
-            .border(width = 0.75.dp, color = PanelBorderRegular, shape = shape),
+            .background(if (strong) GlassSurfaceStrong else GlassSurface)
+            .border(width = 0.75.dp, color = GlassBorder, shape = shape),
         content = content
     )
 }
@@ -92,19 +84,30 @@ fun GlassIconButton(
     modifier: Modifier = Modifier,
     active: Boolean = false,
     badgeText: String? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    activeTint: Color = ObsidianBlack,
+    activeBackground: Color = PearlWhite
 ) {
-    val bgColor = when {
-        !enabled -> IconBgDisabled
-        active -> IconBgActive
-        else -> IconBgDefault
-    }
-    val tintColor = when {
-        !enabled -> OpticalMuted.copy(alpha = 0.45f)
-        active -> LumoraAmberBright
-        else -> OpticalSilver
-    }
-    val borderColor = if (active) LumoraAmber.copy(alpha = 0.55f) else PanelBorderRegular
+    val reducedMotion = LocalReducedMotion.current
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> GlassSurfaceSubtle
+            active -> activeBackground
+            else -> GlassSurface
+        },
+        animationSpec = LumoraMotion.quickTween(reducedMotion, 150),
+        label = "icon_bg"
+    )
+    val tintColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> TitaniumGrey.copy(alpha = 0.4f)
+            active -> activeTint
+            else -> PearlWhite
+        },
+        animationSpec = LumoraMotion.quickTween(reducedMotion, 150),
+        label = "icon_tint"
+    )
+    val borderColor = if (active) GlassBorderHighlight else GlassBorder
 
     Box(
         modifier = modifier
@@ -147,22 +150,27 @@ fun GlassChipButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    accentColor: Color = LumoraAmber
+    accentColor: Color = PearlWhite
 ) {
-    val bgColor = when {
-        !enabled -> ChipBgDisabled
-        selected -> accentColor.copy(alpha = 0.22f)
-        else -> ChipBgDefault
-    }
+    val reducedMotion = LocalReducedMotion.current
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> GlassSurfaceSubtle
+            selected -> accentColor.copy(alpha = 0.20f)
+            else -> GlassSurfaceSubtle
+        },
+        animationSpec = LumoraMotion.quickTween(reducedMotion, 150),
+        label = "chip_bg"
+    )
     val borderColor = when {
-        !enabled -> PanelBorderRegular.copy(alpha = 0.12f)
-        selected -> accentColor.copy(alpha = 0.75f)
-        else -> PanelBorderRegular
+        !enabled -> GlassBorder.copy(alpha = 0.12f)
+        selected -> accentColor.copy(alpha = 0.72f)
+        else -> GlassBorder
     }
     val textColor = when {
-        !enabled -> OpticalMuted.copy(alpha = 0.45f)
-        selected -> OpticalSilver
-        else -> OpticalMuted
+        !enabled -> TitaniumGrey.copy(alpha = 0.4f)
+        selected -> PearlWhite
+        else -> TitaniumGrey
     }
 
     Surface(
@@ -194,33 +202,36 @@ fun LumoraShutterButton(
     hapticEnabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    accentColor: Color = OpticalSilver
+    accentColor: Color = PearlWhite
 ) {
     val haptic = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.91f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isPressed) 0.90f else 1f,
+        animationSpec = LumoraMotion.tactileSpring(reducedMotion),
         label = "shutter_scale"
     )
     val innerSize: Dp by animateDpAsState(
         targetValue = when {
             isVideoMode && isRecording -> 28.dp
             isVideoMode -> 56.dp
-            else -> 62.dp
+            isPressed -> 58.dp
+            else -> 64.dp
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        animationSpec = LumoraMotion.tactileSpring(reducedMotion),
         label = "shutter_inner_size"
     )
     val innerCorner: Dp by animateDpAsState(
         targetValue = if (isVideoMode && isRecording) 8.dp else 32.dp,
+        animationSpec = LumoraMotion.quickTween(reducedMotion, 160),
         label = "shutter_corner"
     )
     val innerColor = when {
         isVideoMode -> RecordCrimson
-        isBusy -> LumoraAmber
+        isBusy -> TitaniumGrey
         else -> accentColor
     }
 
@@ -229,8 +240,8 @@ fun LumoraShutterButton(
             .size(80.dp)
             .scale(scale)
             .clip(CircleShape)
-            .background(ShutterOuterFill)
-            .border(width = 3.2.dp, color = Color.White.copy(alpha = 0.92f), shape = CircleShape)
+            .background(GlassSurfaceActive)
+            .border(width = 3.dp, color = PearlWhite.copy(alpha = 0.92f), shape = CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -273,12 +284,12 @@ fun PrecisionSlider(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (enabled) OpticalSilver else OpticalMuted.copy(alpha = 0.5f)
+                color = if (enabled) PearlWhite else TitaniumGrey.copy(alpha = 0.45f)
             )
             Text(
                 text = valueText,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (enabled) LumoraAmberBright else OpticalMuted.copy(alpha = 0.5f)
+                color = if (enabled) PearlWhite else TitaniumGrey.copy(alpha = 0.45f)
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
@@ -289,11 +300,11 @@ fun PrecisionSlider(
             valueRange = valueRange,
             enabled = enabled,
             colors = SliderDefaults.colors(
-                thumbColor = LumoraAmberBright,
-                activeTrackColor = LumoraAmber,
+                thumbColor = PearlWhite,
+                activeTrackColor = PearlWhite,
                 inactiveTrackColor = CharcoalElevated,
-                disabledThumbColor = OpticalMuted.copy(alpha = 0.4f),
-                disabledActiveTrackColor = OpticalMuted.copy(alpha = 0.3f)
+                disabledThumbColor = TitaniumGrey.copy(alpha = 0.35f),
+                disabledActiveTrackColor = TitaniumGrey.copy(alpha = 0.25f)
             )
         )
     }
@@ -315,13 +326,13 @@ fun LabeledMetricRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = OpticalMuted
+            color = TitaniumGrey
         )
         Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.labelMedium,
-            color = OpticalSilver
+            color = PearlWhite
         )
     }
 }

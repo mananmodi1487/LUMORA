@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import io.github.mananmodi1487.lumora.R
 import io.github.mananmodi1487.lumora.domain.model.ColorGradeParams
 import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
+import io.github.mananmodi1487.lumora.domain.model.LumoraLooks
 import io.github.mananmodi1487.lumora.ui.components.GlassChipButton
 import io.github.mananmodi1487.lumora.ui.components.GlassIconButton
 import io.github.mananmodi1487.lumora.ui.components.GlassPanel
@@ -59,7 +60,7 @@ fun CustomProfileManagerScreen(
     activeProfile: ColorGradeParams,
     customProfiles: List<ColorGradeParams>,
     onBack: () -> Unit,
-    onActivateBuiltIn: (ColorProfileType) -> Unit,
+    onActivateBuiltIn: (ColorGradeParams) -> Unit,
     onActivateCustom: (ColorGradeParams) -> Unit,
     onSaveProfile: (ColorGradeParams) -> Unit,
     onDeleteProfile: (String) -> Unit
@@ -128,14 +129,9 @@ fun CustomProfileManagerScreen(
                 )
             }
 
-            val builtIns = listOf(
-                ColorProfileType.ADAPTIVE_NATURAL,
-                ColorProfileType.CINEMATIC_PREMIUM,
-                ColorProfileType.ULTRA_VIBRANT
-            )
-            items(builtIns) { type ->
-                val preset = ColorGradeParams.presetFor(type)
-                val isSelected = activeProfile.isBuiltIn && activeProfile.profileType == type
+            val builtIns = LumoraLooks.allBuiltIn(0.85f)
+            items(builtIns, key = { it.profileId }) { preset ->
+                val isSelected = activeProfile.isBuiltIn && activeProfile.profileId == preset.profileId
                 GlassPanel(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -152,7 +148,7 @@ fun CustomProfileManagerScreen(
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = type.description,
+                                text = LumoraLooks.shortDescription(preset.profileId),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = OpticalMuted
                             )
@@ -178,7 +174,7 @@ fun CustomProfileManagerScreen(
                             GlassChipButton(
                                 label = if (isSelected) "Active" else "Use",
                                 selected = isSelected,
-                                onClick = { onActivateBuiltIn(type) }
+                                onClick = { onActivateBuiltIn(preset) }
                             )
                         }
                     }

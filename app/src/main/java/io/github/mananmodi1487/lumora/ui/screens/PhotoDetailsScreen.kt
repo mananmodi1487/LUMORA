@@ -55,7 +55,7 @@ import io.github.mananmodi1487.lumora.LumoraAppContainer
 import io.github.mananmodi1487.lumora.R
 import io.github.mananmodi1487.lumora.domain.model.CapturedPhotoItem
 import io.github.mananmodi1487.lumora.domain.model.ColorGradeParams
-import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
+import io.github.mananmodi1487.lumora.domain.model.LumoraLooks
 import io.github.mananmodi1487.lumora.processing.BitmapProcessingHelper
 import io.github.mananmodi1487.lumora.ui.components.GlassChipButton
 import io.github.mananmodi1487.lumora.ui.components.GlassIconButton
@@ -86,7 +86,7 @@ fun PhotoDetailsScreen(
     var item by remember { mutableStateOf<CapturedPhotoItem?>(null) }
     var originalBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var comparisonBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var selectedCompareType by remember { mutableStateOf<ColorProfileType?>(null) }
+    var selectedCompareLook by remember { mutableStateOf<ColorGradeParams?>(null) }
     var showOriginalHold by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isRenderingCompare by remember { mutableStateOf(false) }
@@ -103,14 +103,13 @@ fun PhotoDetailsScreen(
         }
     }
 
-    LaunchedEffect(selectedCompareType, originalBitmap) {
-        val compare = selectedCompareType
+    LaunchedEffect(selectedCompareLook, originalBitmap) {
+        val compare = selectedCompareLook
         val orig = originalBitmap
         if (compare != null && orig != null) {
             isRenderingCompare = true
             comparisonBitmap = withContext(Dispatchers.Default) {
-                val params = ColorGradeParams.presetFor(compare, 0.85f)
-                BitmapProcessingHelper.processBitmap(orig, params, container.processingEngine)
+                BitmapProcessingHelper.processBitmap(orig, compare, container.processingEngine)
             }
             isRenderingCompare = false
         } else {
@@ -231,7 +230,7 @@ fun PhotoDetailsScreen(
             // Active state badge
             val badgeLabel = when {
                 showOriginalHold -> "ORIGINAL PRESERVED"
-                selectedCompareType != null -> "PREVIEW: ${selectedCompareType!!.displayName.uppercase()}"
+                selectedCompareLook != null -> "PREVIEW: ${selectedCompareLook!!.name.uppercase()}"
                 else -> item?.profileName?.uppercase() ?: ""
             }
             if (badgeLabel.isNotEmpty()) {
@@ -273,19 +272,14 @@ fun PhotoDetailsScreen(
                     ) {
                         GlassChipButton(
                             label = "Saved Result",
-                            selected = selectedCompareType == null,
-                            onClick = { selectedCompareType = null }
+                            selected = selectedCompareLook == null,
+                            onClick = { selectedCompareLook = null }
                         )
-                        listOf(
-                            ColorProfileType.ORIGINAL,
-                            ColorProfileType.ADAPTIVE_NATURAL,
-                            ColorProfileType.CINEMATIC_PREMIUM,
-                            ColorProfileType.ULTRA_VIBRANT
-                        ).forEach { profileType ->
+                        LumoraLooks.allBuiltIn(0.85f).forEach { look ->
                             GlassChipButton(
-                                label = profileType.displayName,
-                                selected = selectedCompareType == profileType,
-                                onClick = { selectedCompareType = profileType }
+                                label = look.name,
+                                selected = selectedCompareLook?.profileId == look.profileId,
+                                onClick = { selectedCompareLook = look }
                             )
                         }
                     }

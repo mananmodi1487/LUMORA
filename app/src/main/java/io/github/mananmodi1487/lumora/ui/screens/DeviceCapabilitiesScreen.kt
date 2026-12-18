@@ -94,10 +94,10 @@ fun DeviceCapabilitiesScreen(
                                 "Crate & JNI bridge built; .so requires NDK + cargo-ndk (${io.github.mananmodi1487.lumora.processing.LumoraJniBridge.nativeLoadError ?: "not packaged"})"
                             }
                         )
-                        LabeledMetricRow("Multi-Frame Super-Res", "Bounded-tile sub-pixel drizzle + proxy alignment (~2 MB working buffers)")
-                        LabeledMetricRow("ONNX Neural Runtime", "ONNX Runtime 1.20.0 (MIT) · Optional .onnx with strict shape/dtype/norm checks")
+                        LabeledMetricRow("Everyday Photo Pipeline", "Single-frame ~12 MP binned output, JPEG 95 (fast latency)")
+                        LabeledMetricRow("Pro High Resolution", "Opt-in max sensor resolution on Pro screen")
+                        LabeledMetricRow("Night Mode Burst", "Bounded 4-frame 1× exposure alignment (on-device)")
                         LabeledMetricRow("Device Memory", "${capabilities.totalRamMb} MB · ${capabilities.ramTier.label}")
-                        LabeledMetricRow("4× Super-Res Eligibility", if (capabilities.ramTier.supports4xSuperRes) "Enabled (6+ GB RAM)" else "Capped at 2× (Low/Standard RAM)")
                     }
                 }
             }
@@ -130,7 +130,10 @@ fun DeviceCapabilitiesScreen(
                                 if (sensor.supportedFocalLengthsMm.isEmpty()) "—"
                                 else sensor.supportedFocalLengthsMm.joinToString { String.format("%.2f mm", it) }
                             )
-                            LabeledMetricRow("Zoom Bounds", String.format("%.2fx – %.1fx", sensor.minZoomRatio, sensor.maxZoomRatio))
+                            LabeledMetricRow(
+                                "Hardware Zoom Range",
+                                String.format("%.2fx – %.1fx (digital max %.1fx)", sensor.minZoomRatio, sensor.maxZoomRatio, sensor.maxDigitalZoom)
+                            )
                             LabeledMetricRow("Manual Sensor (ISO/Shutter)", if (sensor.supportsManualSensor) "Supported" else "Not Supported")
                             if (sensor.isoMin != null && sensor.isoMax != null) {
                                 LabeledMetricRow("ISO Range", "${sensor.isoMin} – ${sensor.isoMax}")
@@ -145,10 +148,24 @@ fun DeviceCapabilitiesScreen(
                             }
                             LabeledMetricRow("Manual Focus", if (sensor.supportsManualFocus) "Supported (${sensor.minimumFocusDistance} dpt)" else "Autofocus only")
                             LabeledMetricRow("RAW / DNG Capability", if (sensor.supportsRawDng) "Reported" else "JPEG Only")
-                            LabeledMetricRow("Flash Unit", if (sensor.supportsFlash) "Available" else "None")
+                            LabeledMetricRow(
+                                "Flash & Torch",
+                                when {
+                                    !sensor.supportsFlash -> "None"
+                                    sensor.supportsTorchStrength -> "Available (${sensor.maxTorchStrengthLevel} torch levels)"
+                                    else -> "Available (on/off)"
+                                }
+                            )
                             LabeledMetricRow("Optical Stabilization (OIS)", if (sensor.supportsOis) "Supported" else "Not reported")
                             LabeledMetricRow("Video Stabilization", if (sensor.supportsVideoStabilization) "Supported" else "Not reported")
-                            LabeledMetricRow("Logical Multi-Camera", if (sensor.supportsLogicalMultiCamera) "Yes (${sensor.physicalCameraIds.size} physical)" else "Single sensor")
+                            LabeledMetricRow(
+                                "Logical Multi-Camera",
+                                if (sensor.supportsLogicalMultiCamera) {
+                                    "Yes (${sensor.physicalLenses.size.coerceAtLeast(sensor.physicalCameraIds.size)} physical)"
+                                } else {
+                                    "Single sensor"
+                                }
+                            )
                             LabeledMetricRow(
                                 "Supported FPS Ranges",
                                 sensor.supportedFpsRanges.joinToString { "${it.first}-${it.second}" }.ifEmpty { "—" }

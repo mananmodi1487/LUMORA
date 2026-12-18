@@ -112,7 +112,7 @@ class RustLumoraProcessingEngine(
         params: ColorGradeParams,
         liveStats: ImageStats?
     ): FloatArray {
-        if (!LumoraJniBridge.isNativeLoaded) {
+        if (!LumoraJniBridge.isNativeLoaded || params.isMonochrome) {
             return kotlinFallback.computePreviewColorMatrix(params, liveStats)
         }
         return LumoraJniBridge.nativeComputePreviewColorMatrix(

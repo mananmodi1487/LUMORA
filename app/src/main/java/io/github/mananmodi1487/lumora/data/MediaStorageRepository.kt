@@ -3,7 +3,6 @@ package io.github.mananmodi1487.lumora.data
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
@@ -16,12 +15,10 @@ import io.github.mananmodi1487.lumora.domain.model.CameraMode
 import io.github.mananmodi1487.lumora.domain.model.CapturedPhotoItem
 import io.github.mananmodi1487.lumora.domain.model.ColorGradeParams
 import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
-import io.github.mananmodi1487.lumora.domain.model.DeviceRamTier
 import io.github.mananmodi1487.lumora.domain.model.ExportQuality
 import io.github.mananmodi1487.lumora.processing.BitmapProcessingHelper
 import io.github.mananmodi1487.lumora.processing.LumoraProcessingEngine
 import io.github.mananmodi1487.lumora.processing.MultiFrameSuperResEngine
-import io.github.mananmodi1487.lumora.processing.OnnxSuperResInference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -40,8 +37,7 @@ class MediaStorageRepository(
     private val context: Context,
     private val dao: LumoraDao,
     private val engine: LumoraProcessingEngine,
-    private val multiFrameEngine: MultiFrameSuperResEngine = MultiFrameSuperResEngine(),
-    private val onnxInference: OnnxSuperResInference? = null
+    private val nightBurstEngine: MultiFrameSuperResEngine = MultiFrameSuperResEngine()
 ) {
     private val originalsDir: File by lazy {
         File(context.filesDir, "originals").apply { mkdirs() }
@@ -54,8 +50,11 @@ class MediaStorageRepository(
         dao.getMediaById(id)?.toDomain()
 
     /**
-     * Single-frame maximum-resolution capture & deterministic Lumora color grading.
-     * Preserves the full-resolution untouched original image locally before grading.
+     * Fast single-frame capture pipeline:
+     * - Single decode pass with orientation + optional selfie mirror
+     * - Preserves untouched original only when user enables it
+     * - Applies the exact selected Lumora Look (Rust engine or Kotlin fallback)
+     * - Safe pending MediaStore write (Android 10+)
      */
     suspend fun processAndSaveCapturedPhoto(
         jpegBytes: ByteArray,
@@ -89,12 +88,14 @@ class MediaStorageRepository(
         val originalPath: String? = if (preserveOriginal) {
             val file = File(originalsDir, "${id}_orig.jpg")
             FileOutputStream(file).use { out ->
-                orientedOriginal.compress(Bitmap.CompressFormat.JPEG, 100, out)
+                orientedOriginal.compress(Bitmap.CompressFormat.JPEG, 96, out)
             }
             file.absolutePath
         } else null
 
-        val (parsedIso, parsedShutter, parsedFocal) = parseExifTelemetry(jpegBytes, liveIso, liveShutterNs, focalLengthMm)
+        val (parsedIso, parsedShutter, parsedFocal) = parseExifTelemetry(
+            jpegBytes, liveIso, liveShutterNs, focalLengthMm
+        )
 
         val effectiveParams = resolveModeParams(orientedOriginal, gradeParams, cameraMode, hdrEnabled)
         val gradedBitmap = if (effectiveParams.profileType == ColorProfileType.ORIGINAL) {
@@ -127,7 +128,7 @@ class MediaStorageRepository(
             focalLengthMm = parsedFocal,
             isVideo = false,
             editRecipeJson = ProfileSerialization.toJson(effectiveParams),
-            superResMethod = "Single-Frame Full-Res",
+            superResMethod = if (cameraMode == CameraMode.PRO) "Single-Frame Pro" else "Single-Frame",
             zoomUsed = zoomUsed,
             isDigitalZoom = isDigitalZoom
         )
@@ -136,24 +137,16 @@ class MediaStorageRepository(
     }
 
     /**
-     * Multi-frame burst Super-Resolution & Moon Mode pipeline:
-     * 1. Preserves anchor original frame untouched locally.
-     * 2. Aligns burst frames with sub-pixel registration & merges via 2x (or RAM-gated 4x) drizzle.
-     * 3. Optionally runs ONNX Runtime neural super-resolution ONLY if a verified local `.onnx` model is installed.
-     * 4. Applies selected Lumora Color Engine grade separately so color & detail stay independent.
+     * Bounded, same-resolution (1x) multi-frame Night-mode burst merge for noise reduction.
+     * Never upscales beyond captured sensor resolution and never uses ONNX/AI models.
      */
-    suspend fun processAndSaveBurstSuperRes(
+    suspend fun processAndSaveNightBurst(
         frames: List<CapturedFramePayload>,
         mirrorHorizontally: Boolean,
         gradeParams: ColorGradeParams,
-        cameraMode: CameraMode,
         hdrEnabled: Boolean,
-        requestedScale: Int,
-        useOnnxIfAvailable: Boolean,
-        ramTier: DeviceRamTier,
         exportQuality: ExportQuality,
         preserveOriginal: Boolean,
-        thermalBalanced: Boolean,
         liveIso: Int?,
         liveShutterNs: Long?,
         focalLengthMm: Float?,
@@ -161,24 +154,22 @@ class MediaStorageRepository(
         isDigitalZoom: Boolean,
         jpegQualityOverride: Int? = null
     ): CapturedPhotoItem = withContext(Dispatchers.Default) {
-        require(frames.isNotEmpty()) { "Burst frames cannot be empty" }
+        require(frames.isNotEmpty()) { "Night burst frames cannot be empty" }
         coroutineContext.ensureActive()
 
         val id = UUID.randomUUID().toString()
         val timestamp = System.currentTimeMillis()
         val dateStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timestamp))
-        val prefix = if (cameraMode == CameraMode.MOON) "LUMORA_MOON" else "LUMORA_SR"
-        val displayName = "${prefix}_${dateStamp}.jpg"
+        val displayName = "LUMORA_NIGHT_${dateStamp}.jpg"
 
-        // Preserve full-resolution original of frame 0 before any merging or grading
         val originalPath: String? = if (preserveOriginal) {
-            val origFull = BitmapProcessingHelper.decodeSampledBitmap(frames[0].jpegBytes, 8192)
+            val origFull = BitmapProcessingHelper.decodeSampledBitmap(frames[0].jpegBytes, 4096)
             val oriented = origFull?.let { applyOrientationAndMirror(it, frames[0].rotationDegrees, mirrorHorizontally) }
             val file = File(originalsDir, "${id}_orig.jpg")
             if (oriented != null) {
                 try {
                     FileOutputStream(file).use { out ->
-                        oriented.compress(Bitmap.CompressFormat.JPEG, 100, out)
+                        oriented.compress(Bitmap.CompressFormat.JPEG, 96, out)
                     }
                 } finally {
                     if (origFull !== oriented && !origFull.isRecycled) origFull.recycle()
@@ -188,42 +179,27 @@ class MediaStorageRepository(
             } else null
         } else null
 
-        val merged = multiFrameEngine.mergeBurstFromJpegPayloads(
+        val merged = nightBurstEngine.mergeBurstFromJpegPayloads(
             payloads = frames,
             mirrorHorizontally = mirrorHorizontally,
-            requestedScale = requestedScale,
-            isMoonMode = cameraMode == CameraMode.MOON
+            requestedScale = 1,
+            isMoonMode = false
         )
 
-        var superResBitmap = merged.bitmap
-        var methodLabel = merged.methodLabel
-
-        // Optional real ONNX Runtime inference ONLY if user installed a validated .onnx model & enabled AI SR
-        if (useOnnxIfAvailable && ramTier.supportsNeuralSr && onnxInference?.getValidationStatus()?.isCompatible == true) {
-            val nnResult = onnxInference.runTiledSuperResolution(superResBitmap)
-            nnResult.onSuccess { nnOut ->
-                if (nnOut.bitmap !== superResBitmap && !superResBitmap.isRecycled) {
-                    superResBitmap.recycle()
-                }
-                superResBitmap = nnOut.bitmap
-                methodLabel = "$methodLabel + ONNX ${nnOut.scaleFactor}× Neural SR"
-            }
-        }
-
-        // Apply Lumora Color Engine grade separately from detail enhancement (tiled for bounded RAM)
-        val effectiveParams = resolveModeParams(superResBitmap, gradeParams, cameraMode, hdrEnabled)
+        val nightBitmap = merged.bitmap
+        val effectiveParams = resolveModeParams(nightBitmap, gradeParams, CameraMode.NIGHT, hdrEnabled)
         val finalBitmap = if (effectiveParams.profileType == ColorProfileType.ORIGINAL) {
-            superResBitmap
+            nightBitmap
         } else {
-            BitmapProcessingHelper.processBitmap(superResBitmap, effectiveParams, engine)
+            BitmapProcessingHelper.processBitmap(nightBitmap, effectiveParams, engine)
         }
 
         val targetQuality = jpegQualityOverride ?: exportQuality.jpegQuality
         val uri = saveBitmapToMediaStore(finalBitmap, displayName, targetQuality)
         val outW = finalBitmap.width
         val outH = finalBitmap.height
-        if (finalBitmap !== superResBitmap && !finalBitmap.isRecycled) finalBitmap.recycle()
-        if (!superResBitmap.isRecycled) superResBitmap.recycle()
+        if (finalBitmap !== nightBitmap && !finalBitmap.isRecycled) finalBitmap.recycle()
+        if (!nightBitmap.isRecycled) nightBitmap.recycle()
 
         val (parsedIso, parsedShutter, parsedFocal) = parseExifTelemetry(
             frames[0].jpegBytes, liveIso, liveShutterNs, focalLengthMm
@@ -240,13 +216,13 @@ class MediaStorageRepository(
             profileId = effectiveParams.profileId,
             profileName = effectiveParams.name,
             profileIntensity = effectiveParams.intensity,
-            modeUsed = cameraMode.label,
+            modeUsed = CameraMode.NIGHT.label,
             iso = parsedIso,
             shutterSpeedNs = parsedShutter,
             focalLengthMm = parsedFocal,
             isVideo = false,
             editRecipeJson = ProfileSerialization.toJson(effectiveParams),
-            superResMethod = methodLabel,
+            superResMethod = "Night 1× (${merged.framesMerged}f)",
             zoomUsed = zoomUsed,
             isDigitalZoom = isDigitalZoom
         )
@@ -331,7 +307,7 @@ class MediaStorageRepository(
             w = bmp.width
             h = bmp.height
             FileOutputStream(backupFile).use { out ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 100, out)
+                bmp.compress(Bitmap.CompressFormat.JPEG, 96, out)
             }
             bmp.recycle()
         }
@@ -407,42 +383,32 @@ class MediaStorageRepository(
     ): ColorGradeParams {
         if (baseParams.profileType != ColorProfileType.ADAPTIVE_NATURAL &&
             cameraMode != CameraMode.NIGHT &&
-            cameraMode != CameraMode.PORTRAIT &&
-            cameraMode != CameraMode.MOON
+            cameraMode != CameraMode.PORTRAIT
         ) {
             return baseParams
         }
 
-        val sampleW = 240
-        val sampleH = (240f * orientedOriginal.height / orientedOriginal.width.coerceAtLeast(1))
-            .toInt().coerceIn(64, 320)
+        val sampleW = 200
+        val sampleH = (200f * orientedOriginal.height / orientedOriginal.width.coerceAtLeast(1))
+            .toInt().coerceIn(64, 280)
         val thumb = Bitmap.createScaledBitmap(orientedOriginal, sampleW, sampleH, true)
         val thumbPixels = IntArray(sampleW * sampleH)
         thumb.getPixels(thumbPixels, 0, sampleW, 0, 0, sampleW, sampleH)
         thumb.recycle()
 
         val stats = engine.analyzeImageStats(thumbPixels, sampleW, sampleH)
-        return when {
-            cameraMode == CameraMode.MOON && baseParams.profileType == ColorProfileType.ADAPTIVE_NATURAL ->
-                baseParams.copy(
-                    contrast = 0.20f * baseParams.intensity,
-                    highlights = -0.38f * baseParams.intensity,
-                    shadows = 0f,
-                    blacks = -0.06f * baseParams.intensity,
-                    vibrance = 0.04f * baseParams.intensity,
-                    sharpness = 0.28f * baseParams.intensity,
-                    noiseReduction = 0.25f * baseParams.intensity
-                )
-            baseParams.profileType == ColorProfileType.ADAPTIVE_NATURAL ->
-                engine.computeAdaptiveNaturalParams(
-                    stats = stats,
-                    intensity = baseParams.intensity,
-                    isNightMode = cameraMode == CameraMode.NIGHT,
-                    isPortraitMode = cameraMode == CameraMode.PORTRAIT,
-                    isHdrScene = hdrEnabled
-                )
-            else -> baseParams.copy(
-                noiseReduction = if (cameraMode == CameraMode.NIGHT) 0.45f else baseParams.noiseReduction
+        return if (baseParams.profileType == ColorProfileType.ADAPTIVE_NATURAL) {
+            engine.computeAdaptiveNaturalParams(
+                stats = stats,
+                intensity = baseParams.intensity,
+                isNightMode = cameraMode == CameraMode.NIGHT,
+                isPortraitMode = cameraMode == CameraMode.PORTRAIT,
+                isHdrScene = hdrEnabled
+            )
+        } else {
+            baseParams.copy(
+                noiseReduction = if (cameraMode == CameraMode.NIGHT) maxOf(baseParams.noiseReduction, 0.32f)
+                else baseParams.noiseReduction
             )
         }
     }
@@ -464,14 +430,19 @@ class MediaStorageRepository(
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("MediaStore insert returned null")
 
-        resolver.openOutputStream(uri)?.use { stream ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(70, 100), stream)
-        } ?: throw IllegalStateException("Failed to open MediaStore output stream")
+        try {
+            resolver.openOutputStream(uri)?.use { stream ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(75, 100), stream)
+            } ?: throw IllegalStateException("Failed to open MediaStore output stream")
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            values.clear()
-            values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
         }
         uri
     }

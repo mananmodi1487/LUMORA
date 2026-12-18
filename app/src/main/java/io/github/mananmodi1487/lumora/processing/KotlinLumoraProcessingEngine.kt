@@ -392,7 +392,11 @@ class KotlinLumoraProcessingEngine : LumoraProcessingEngine {
         val scale = evScale * contrast
         val translate = (1f - contrast) * 127.5f + (resolved.shadows * 10f) + (resolved.blacks * 8f)
 
-        val sat = (1f + resolved.saturation * 0.9f + resolved.vibrance * 0.45f).coerceIn(0f, 2f)
+        val sat = if (params.isMonochrome) {
+            (1f - params.intensity.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        } else {
+            (1f + resolved.saturation * 0.9f + resolved.vibrance * 0.45f).coerceIn(0f, 2f)
+        }
         val invSat = 1f - sat
         val rLum = 0.2126f * invSat
         val gLum = 0.7152f * invSat

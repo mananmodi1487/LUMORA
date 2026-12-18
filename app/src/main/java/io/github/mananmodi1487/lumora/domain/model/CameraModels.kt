@@ -3,12 +3,11 @@ package io.github.mananmodi1487.lumora.domain.model
 import androidx.compose.runtime.Immutable
 
 enum class CameraMode(val label: String) {
-    AUTO("PHOTO"),
-    PORTRAIT("PORTRAIT"),
-    NIGHT("NIGHT"),
-    MOON("MOON"),
-    VIDEO("VIDEO"),
-    PRO("PRO")
+    PHOTO("Photo"),
+    PORTRAIT("Portrait"),
+    NIGHT("Night"),
+    VIDEO("Video"),
+    PRO("Pro")
 }
 
 enum class CapturePriority(
@@ -17,17 +16,17 @@ enum class CapturePriority(
     val subtitle: String,
     val defaultJpegQuality: Int
 ) {
-    SPEED(
-        label = "Speed (Default)",
+    EVERYDAY_FAST(
+        label = "Everyday Fast (~12 MP)",
         shortLabel = "FAST",
-        subtitle = "Minimize capture latency with full-res JPEG 95 output for responsive shooting.",
+        subtitle = "Minimizes shutter latency with recommended ~12 MP binned output, single-frame capture, and JPEG 95.",
         defaultJpegQuality = 95
     ),
-    PRO_QUALITY(
-        label = "Pro Quality",
-        shortLabel = "MAX",
-        subtitle = "Maximize multi-stage frame quality with user-selected JPEG compression up to 100.",
-        defaultJpegQuality = 100
+    PRO_HIGH_RES(
+        label = "Pro High Resolution",
+        shortLabel = "HI-RES",
+        subtitle = "Uses the highest supported sensor resolution and maximize-quality pipeline. Takes noticeably longer to capture and save.",
+        defaultJpegQuality = 98
     )
 }
 
@@ -37,39 +36,53 @@ enum class AspectRatioMode(val label: String, val ratioValue: Float) {
     RATIO_1_1("1:1", 1f)
 }
 
+/**
+ * Photo flash mode strictly for still image capture (`ImageCapture.flashMode`).
+ * Continuous illumination is intentionally separated into [TorchState].
+ */
 enum class FlashModeOption(val label: String) {
-    OFF("OFF"),
-    AUTO("AUTO"),
-    ON("ON"),
-    TORCH("TORCH")
+    OFF("Off"),
+    AUTO("Auto"),
+    ON("On")
+}
+
+@Immutable
+data class TorchState(
+    val enabled: Boolean = false,
+    val strengthLevel: Int = 1,
+    val maxStrengthLevel: Int = 1,
+    val defaultStrengthLevel: Int = 1
+) {
+    val supportsVariableStrength: Boolean
+        get() = maxStrengthLevel > 1
 }
 
 enum class TimerOption(val seconds: Int, val label: String) {
-    OFF(0, "OFF"),
+    OFF(0, "Off"),
     SEC_3(3, "3s"),
     SEC_10(10, "10s")
 }
 
 enum class GridOverlayMode(val label: String) {
-    NONE("OFF"),
+    NONE("Off"),
     THIRDS("3×3"),
-    GOLDEN("PHI"),
+    GOLDEN("Phi"),
     SQUARE("1:1")
 }
 
 enum class WhiteBalancePreset(val label: String, val awbMode: Int, val kelvinApprox: Int) {
-    AUTO("AUTO", 1, 5500),
-    DAYLIGHT("DAY", 5, 5600),
-    CLOUDY("CLD", 6, 6500),
-    TUNGSTEN("TUNG", 3, 3200),
-    FLUORESCENT("FLUO", 2, 4200),
-    SHADE("SHADE", 8, 7500)
+    AUTO("AWB", 1, 5500),
+    DAYLIGHT("5600K", 5, 5600),
+    CLOUDY("6500K", 6, 6500),
+    TUNGSTEN("3200K", 3, 3200),
+    FLUORESCENT("4200K", 2, 4200),
+    SHADE("7500K", 8, 7500)
 }
 
-enum class VideoQualityOption(val label: String, val width: Int, val height: Int) {
-    HD_720P("720p", 1280, 720),
-    FHD_1080P("1080p", 1920, 1080),
-    UHD_4K("4K", 3840, 2160)
+enum class VideoQualityOption(val label: String, val shortLabel: String, val width: Int, val height: Int) {
+    HD_720P("720p", "HD", 1280, 720),
+    FHD_1080P("1080p", "FHD", 1920, 1080),
+    UHD_4K("4K", "UHD", 3840, 2160)
 }
 
 enum class ExportQuality(val label: String, val jpegQuality: Int) {
@@ -90,39 +103,8 @@ data class LensOption(
     val zoomRatio: Float,
     val focalLengthMm: Float? = null,
     val isPhysicalCamera: Boolean = false,
+    val physicalCameraId: String? = null,
     val zoomKind: ZoomKind = ZoomKind.OPTICAL
-)
-
-enum class SuperResScale(val factor: Int, val label: String) {
-    X2(2, "2×"),
-    X4(4, "4×")
-}
-
-@Immutable
-data class SuperResConfig(
-    val aiSuperResEnabled: Boolean = false,
-    val targetScale: SuperResScale = SuperResScale.X2,
-    val burstFrameCount: Int = 8,
-    val modelLoaded: Boolean = false,
-    val modelCompatible: Boolean = false,
-    val modelName: String? = null,
-    val modelStatusMessage: String = "AI model not installed"
-)
-
-@Immutable
-data class MoonModeState(
-    val burstFrames: Int = 10,
-    val stabilityScore: Float = 0.85f,
-    val isStableForCapture: Boolean = true,
-    val moonSceneDetected: Boolean = false,
-    val moonConfidence: Float = 0f,
-    val circularityScore: Float = 0f,
-    val edgeConsistencyScore: Float = 0f,
-    val sceneContrastScore: Float = 0f,
-    val detectionReason: String = "",
-    val lastAlignmentQuality: Float? = null,
-    val highlightProtectionEnabled: Boolean = true,
-    val aiEnhanceEnabled: Boolean = false
 )
 
 enum class FocusStatus {
@@ -145,10 +127,11 @@ data class ProControlsState(
     val afLocked: Boolean = false,
     val awbLocked: Boolean = false,
     val showHistogram: Boolean = false,
-    val showLevelIndicator: Boolean = true,
+    val showLevelIndicator: Boolean = false,
     val focusPeakingEnabled: Boolean = false,
     val hdrModeEnabled: Boolean = true,
-    val rawDngEnabled: Boolean = false
+    val rawDngEnabled: Boolean = false,
+    val proHighResolutionEnabled: Boolean = false
 )
 
 @Immutable
@@ -158,5 +141,6 @@ data class VideoControlsState(
     val stabilizationEnabled: Boolean = true,
     val includeAudio: Boolean = true,
     val isRecording: Boolean = false,
-    val recordingDurationSec: Long = 0L
+    val recordingDurationSec: Long = 0L,
+    val showExtendedHud: Boolean = true
 )

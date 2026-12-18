@@ -57,6 +57,7 @@ import io.github.mananmodi1487.lumora.domain.model.ColorProfileType
 import io.github.mananmodi1487.lumora.domain.model.ExportQuality
 import io.github.mananmodi1487.lumora.domain.model.HslAdjustment
 import io.github.mananmodi1487.lumora.domain.model.HslChannel
+import io.github.mananmodi1487.lumora.domain.model.LumoraLooks
 import io.github.mananmodi1487.lumora.domain.model.RgbCurves
 import io.github.mananmodi1487.lumora.ui.components.GlassChipButton
 import io.github.mananmodi1487.lumora.ui.components.GlassIconButton
@@ -289,16 +290,11 @@ fun PhotoEditorScreen(
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                listOf(
-                                    ColorProfileType.ORIGINAL,
-                                    ColorProfileType.ADAPTIVE_NATURAL,
-                                    ColorProfileType.CINEMATIC_PREMIUM,
-                                    ColorProfileType.ULTRA_VIBRANT
-                                ).forEach { t ->
+                                LumoraLooks.allBuiltIn(params.intensity.coerceAtLeast(0.15f)).forEach { look ->
                                     GlassChipButton(
-                                        label = t.displayName,
-                                        selected = params.isBuiltIn && params.profileType == t,
-                                        onClick = { viewModel.applyPreset(t) }
+                                        label = look.name,
+                                        selected = params.isBuiltIn && params.profileId == look.profileId,
+                                        onClick = { viewModel.updateParams(look) }
                                     )
                                 }
                                 customProfiles.forEach { cp ->

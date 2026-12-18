@@ -9,10 +9,10 @@ import io.github.mananmodi1487.lumora.data.LumoraDatabase
 import io.github.mananmodi1487.lumora.data.MediaStorageRepository
 import io.github.mananmodi1487.lumora.data.SettingsRepository
 import io.github.mananmodi1487.lumora.processing.LiveFrameAnalyzer
+import io.github.mananmodi1487.lumora.processing.LookThumbnailGenerator
 import io.github.mananmodi1487.lumora.processing.LumoraProcessingEngine
 import io.github.mananmodi1487.lumora.processing.MemoryBudgetManager
 import io.github.mananmodi1487.lumora.processing.MultiFrameSuperResEngine
-import io.github.mananmodi1487.lumora.processing.OnnxSuperResInference
 import io.github.mananmodi1487.lumora.processing.RustLumoraProcessingEngine
 
 class LumoraAppContainer(context: Context) {
@@ -20,9 +20,9 @@ class LumoraAppContainer(context: Context) {
 
     val memoryBudgetManager: MemoryBudgetManager = MemoryBudgetManager(appContext)
     val processingEngine: LumoraProcessingEngine = RustLumoraProcessingEngine()
-    val multiFrameSuperResEngine: MultiFrameSuperResEngine = MultiFrameSuperResEngine(memoryBudgetManager)
-    val onnxSuperResInference: OnnxSuperResInference = OnnxSuperResInference(appContext, memoryBudgetManager)
-    val liveFrameAnalyzer: LiveFrameAnalyzer = LiveFrameAnalyzer(processingEngine, multiFrameSuperResEngine)
+    val lookThumbnailGenerator: LookThumbnailGenerator = LookThumbnailGenerator(processingEngine)
+    val nightBurstEngine: MultiFrameSuperResEngine = MultiFrameSuperResEngine(memoryBudgetManager)
+    val liveFrameAnalyzer: LiveFrameAnalyzer = LiveFrameAnalyzer(processingEngine, nightBurstEngine)
     val capabilityManager: DeviceCapabilityManager = DeviceCapabilityManager(appContext)
     val levelSensor: OrientationLevelSensor = OrientationLevelSensor(appContext)
     val database: LumoraDatabase = LumoraDatabase.getInstance(appContext)
@@ -32,8 +32,7 @@ class LumoraAppContainer(context: Context) {
         context = appContext,
         dao = database.lumoraDao(),
         engine = processingEngine,
-        multiFrameEngine = multiFrameSuperResEngine,
-        onnxInference = onnxSuperResInference
+        nightBurstEngine = nightBurstEngine
     )
     val cameraController: LumoraCameraController = LumoraCameraController(
         context = appContext,

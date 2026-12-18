@@ -125,58 +125,16 @@ class MemoryBudgetManager(private val context: Context? = null) {
             )
         }
 
-        if (requestedScale <= 1) {
-            return SuperResMemoryPlan(
-                safeScale = 1,
-                isSuperResAllowed = false,
-                tileOutSize = tileOut,
-                maxBurstFrames = maxFrames,
-                maxInputLongEdge = maxEdge,
-                maxOutputMegapixels = maxMp,
-                estimatedOutputBytes = basePixels * 4L
-            )
-        }
-
-        // Heap-safe pixel ceiling based on ActivityManager memoryClass & available RAM
-        val heapBudgetBytes = min(
-            snapshot.memoryClassMb.toLong() * 1024L * 1024L / 3L,
-            snapshot.availMemBytes / 5L
-        ).coerceAtLeast(16L * 1024L * 1024L)
-
-        var chosenScale = if (requestedScale >= 4 && snapshot.ramTier.supports4xSuperRes && !snapshot.isLowRamDevice) {
-            4
-        } else {
-            2
-        }
-
-        while (chosenScale > 1) {
-            val outPixels = basePixels * chosenScale.toLong() * chosenScale.toLong()
-            val outBytes = outPixels * 4L
-            val outMp = outPixels / 1_000_000.0
-            if (outBytes <= heapBudgetBytes && outMp <= maxMp) {
-                return SuperResMemoryPlan(
-                    safeScale = chosenScale,
-                    isSuperResAllowed = true,
-                    tileOutSize = tileOut,
-                    maxBurstFrames = maxFrames,
-                    maxInputLongEdge = maxEdge,
-                    maxOutputMegapixels = maxMp,
-                    estimatedOutputBytes = outBytes
-                )
-            }
-            chosenScale = if (chosenScale == 4) 2 else 1
-        }
-
-        // If even 2x at full base dimensions exceeds memory budget, check if input is already huge
+        // No artificial upscaling or AI super-resolution — keep multi-frame Night merging at 1x native resolution
         return SuperResMemoryPlan(
             safeScale = 1,
             isSuperResAllowed = false,
             tileOutSize = tileOut,
-            maxBurstFrames = maxFrames,
+            maxBurstFrames = maxFrames.coerceAtMost(6),
             maxInputLongEdge = maxEdge,
             maxOutputMegapixels = maxMp,
             estimatedOutputBytes = basePixels * 4L,
-            fallbackReason = "Memory class (${snapshot.memoryClassMb} MB) insufficient for ${requestedScale}× upscaled output"
+            fallbackReason = null
         )
     }
 
