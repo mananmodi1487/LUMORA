@@ -406,8 +406,8 @@ class KotlinLumoraProcessingEngine : LumoraProcessingEngine {
         val gGain = (1f - resolved.tint * 0.09f) * scale
         val bGain = (1f - resolved.temperature * 0.14f + resolved.tint * 0.05f) * scale
 
-        val warmOffset = resolved.highlightTintWarm * 4f
-        val coolOffset = resolved.shadowTintCool * 4f
+        val warmOffset = if (params.isMonochrome) 0f else resolved.highlightTintWarm * 4f
+        val coolOffset = if (params.isMonochrome) 0f else resolved.shadowTintCool * 4f
 
         return floatArrayOf(
             (rLum + sat) * rGain, gLum * rGain, bLum * rGain, 0f, translate + warmOffset,

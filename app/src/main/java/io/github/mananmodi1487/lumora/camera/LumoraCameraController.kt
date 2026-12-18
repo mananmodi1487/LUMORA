@@ -196,7 +196,7 @@ class LumoraCameraController(
         }, ContextCompat.getMainExecutor(context))
     }
 
-    @OptIn(ExperimentalCamera2Interop::class)
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     fun bindCamera(
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView,
@@ -637,7 +637,7 @@ class LumoraCameraController(
         }, ContextCompat.getMainExecutor(context))
     }
 
-    @OptIn(ExperimentalCamera2Interop::class)
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     fun applyProControls(state: ProControlsState, supportsManualSensor: Boolean) {
         val cam = camera ?: return
         val expRange = cam.cameraInfo.exposureState.exposureCompensationRange

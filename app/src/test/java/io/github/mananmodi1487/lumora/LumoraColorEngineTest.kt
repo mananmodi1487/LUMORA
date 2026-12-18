@@ -51,7 +51,7 @@ class LumoraColorEngineTest {
     }
 
     @Test
-    fun `all 12 built-in looks process deterministically and monochrome strips chroma`() {
+    fun `all 36 built-in looks across 6 families process deterministically and monochrome strips chroma`() {
         val source = IntArray(64) { i ->
             val r = (80 + i * 2).coerceIn(0, 255)
             val g = (40 + i).coerceIn(0, 255)
@@ -60,7 +60,18 @@ class LumoraColorEngineTest {
         }
 
         val allLooks = LumoraLooks.allBuiltIn(0.85f)
-        assertEquals(12, allLooks.size)
+        assertEquals(36, allLooks.size)
+        assertEquals(36, allLooks.map { it.profileId }.distinct().size)
+        assertEquals(36, allLooks.map { it.name }.distinct().size)
+        assertEquals(36, allLooks.map { LumoraLooks.shortDescription(it.profileId) }.distinct().size)
+
+        io.github.mananmodi1487.lumora.domain.model.LookFamily.contentFamilies.forEach { family ->
+            assertEquals(
+                "Family ${family.label} must contain exactly 6 looks",
+                6,
+                LumoraLooks.byFamily(family, 0.85f).size
+            )
+        }
 
         allLooks.forEach { look ->
             val out1 = engine.processArgbBuffer(source, 8, 8, look)
@@ -72,13 +83,22 @@ class LumoraColorEngineTest {
         val vividOut = engine.processArgbBuffer(source, 8, 8, LumoraLooks.vivid(0.9f))
         assertTrue("Cinematic and Vivid outputs must differ", !cinematicOut.contentEquals(vividOut))
 
-        val monoOut = engine.processArgbBuffer(source, 8, 8, LumoraLooks.monochrome(1f))
-        monoOut.forEach { argb ->
-            val r = (argb shr 16) and 0xFF
-            val g = (argb shr 8) and 0xFF
-            val b = argb and 0xFF
-            assertTrue("Monochrome R/G channels must match", abs(r - g) <= 2)
-            assertTrue("Monochrome G/B channels must match", abs(g - b) <= 2)
+        // Every monochrome look at full intensity must strip chroma cleanly
+        allLooks.filter { it.isMonochrome }.forEach { mono ->
+            val fullMono = LumoraLooks.byId(mono.profileId, 1f)
+            val monoOut = engine.processArgbBuffer(source, 8, 8, fullMono)
+            monoOut.forEach { argb ->
+                val r = (argb shr 16) and 0xFF
+                val g = (argb shr 8) and 0xFF
+                val b = argb and 0xFF
+                assertTrue("${mono.name} R/G channels must match", abs(r - g) <= 2)
+                assertTrue("${mono.name} G/B channels must match", abs(g - b) <= 2)
+            }
         }
+
+        // Intensity blending: 0% vs 100% on a strong look produces meaningfully different output
+        val lowIntensity = engine.processArgbBuffer(source, 8, 8, LumoraLooks.tealShadow(0.05f))
+        val highIntensity = engine.processArgbBuffer(source, 8, 8, LumoraLooks.tealShadow(1.0f))
+        assertTrue("Intensity must blend look strength", !lowIntensity.contentEquals(highIntensity))
     }
 }

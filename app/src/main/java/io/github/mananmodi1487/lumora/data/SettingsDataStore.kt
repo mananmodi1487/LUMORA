@@ -33,7 +33,9 @@ data class LumoraSettings(
     val capturePriority: CapturePriority = CapturePriority.EVERYDAY_FAST,
     val exportQuality: ExportQuality = ExportQuality.HIGH,
     val thermalBalancedProcessing: Boolean = true,
-    val showDiagnosticsHud: Boolean = false
+    val showDiagnosticsHud: Boolean = false,
+    val favoriteLookIds: Set<String> = emptySet(),
+    val recentLookIds: List<String> = emptyList()
 )
 
 class SettingsRepository(private val context: Context) {
@@ -53,6 +55,8 @@ class SettingsRepository(private val context: Context) {
         val EXPORT_QUALITY = stringPreferencesKey("export_quality")
         val THERMAL_BALANCED = booleanPreferencesKey("thermal_balanced")
         val SHOW_DIAGNOSTICS_HUD = booleanPreferencesKey("show_diagnostics_hud")
+        val FAVORITE_LOOK_IDS = stringPreferencesKey("favorite_look_ids")
+        val RECENT_LOOK_IDS = stringPreferencesKey("recent_look_ids")
     }
 
     val settingsFlow: Flow<LumoraSettings> = context.lumoraDataStore.data.map { prefs ->
@@ -77,6 +81,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.EXPORT_QUALITY] = next.exportQuality.name
             prefs[Keys.THERMAL_BALANCED] = next.thermalBalancedProcessing
             prefs[Keys.SHOW_DIAGNOSTICS_HUD] = next.showDiagnosticsHud
+            prefs[Keys.FAVORITE_LOOK_IDS] = next.favoriteLookIds.joinToString(",")
+            prefs[Keys.RECENT_LOOK_IDS] = next.recentLookIds.take(MAX_RECENT_LOOKS).joinToString(",")
         }
     }
 
@@ -116,7 +122,20 @@ class SettingsRepository(private val context: Context) {
                 runCatching { ExportQuality.valueOf(it) }.getOrNull()
             } ?: ExportQuality.HIGH,
             thermalBalancedProcessing = prefs[Keys.THERMAL_BALANCED] ?: true,
-            showDiagnosticsHud = prefs[Keys.SHOW_DIAGNOSTICS_HUD] ?: false
+            showDiagnosticsHud = prefs[Keys.SHOW_DIAGNOSTICS_HUD] ?: false,
+            favoriteLookIds = decodeIdList(prefs[Keys.FAVORITE_LOOK_IDS]).toSet(),
+            recentLookIds = decodeIdList(prefs[Keys.RECENT_LOOK_IDS]).take(MAX_RECENT_LOOKS)
         )
+    }
+
+    private fun decodeIdList(raw: String?): List<String> =
+        raw?.split(',')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?: emptyList()
+
+    companion object {
+        const val MAX_RECENT_LOOKS = 8
     }
 }

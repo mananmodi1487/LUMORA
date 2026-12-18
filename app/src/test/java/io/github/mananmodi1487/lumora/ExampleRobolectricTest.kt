@@ -164,31 +164,37 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `selected look and intensity persist cleanly via SettingsRepository`() = runTest {
+    fun `selected look, intensity, favorites and recents persist cleanly via SettingsRepository`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repo = SettingsRepository(context)
+        val recents = (1..10).map { "look_$it" }
         repo.update {
             it.copy(
                 selectedLookId = LumoraLooks.ID_FILM_400,
                 defaultIntensity = 0.62f,
-                capturePriority = CapturePriority.PRO_HIGH_RES
+                capturePriority = CapturePriority.PRO_HIGH_RES,
+                favoriteLookIds = setOf(LumoraLooks.ID_FILM_400, LumoraLooks.ID_TEAL_SHADOW),
+                recentLookIds = recents
             )
         }
         val restored = repo.settingsFlow.first()
         assertEquals(LumoraLooks.ID_FILM_400, restored.selectedLookId)
         assertEquals(0.62f, restored.defaultIntensity, 0.001f)
         assertEquals(CapturePriority.PRO_HIGH_RES, restored.capturePriority)
+        assertEquals(setOf(LumoraLooks.ID_FILM_400, LumoraLooks.ID_TEAL_SHADOW), restored.favoriteLookIds)
+        assertEquals(SettingsRepository.MAX_RECENT_LOOKS, restored.recentLookIds.size)
+        assertEquals("look_1", restored.recentLookIds.first())
         val look = LumoraLooks.byId(restored.selectedLookId, restored.defaultIntensity)
         assertEquals("Film 400", look.name)
         assertEquals(0.62f, look.intensity, 0.001f)
     }
 
     @Test
-    fun `all 12 built-in looks render deterministically and monochrome preview desaturates cleanly`() {
+    fun `all 36 built-in looks render deterministically and monochrome preview desaturates cleanly`() = runTest {
         val looks = LumoraLooks.allBuiltIn(0.85f)
-        assertEquals(12, looks.size)
-        assertEquals(12, looks.map { it.profileId }.distinct().size)
-        assertEquals(12, looks.map { it.name }.distinct().size)
+        assertEquals(36, looks.size)
+        assertEquals(36, looks.map { it.profileId }.distinct().size)
+        assertEquals(36, looks.map { it.name }.distinct().size)
 
         val engine = RustLumoraProcessingEngine()
         val origMatrix = engine.computePreviewColorMatrix(LumoraLooks.original(), null)
@@ -209,7 +215,14 @@ class ExampleRobolectricTest {
         val px = noir.getPixel(32, 32)
         assertTrue("Noir output must be monochrome", abs(Color.red(px) - Color.blue(px)) <= 2)
         noir.recycle()
-        sampleBmp.recycle()
+
+        val thumbGen = io.github.mananmodi1487.lumora.processing.LookThumbnailGenerator(engine)
+        val subset = looks.take(6)
+        val renderedThumbs = thumbGen.renderThumbnailsForLooks(sampleBmp, subset)
+        assertEquals(6, renderedThumbs.size)
+        assertEquals(6, thumbGen.getCachedThumbnails().size)
+        thumbGen.clear()
+        assertTrue(thumbGen.getCachedThumbnails().isEmpty())
     }
 
     @Test

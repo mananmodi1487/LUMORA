@@ -342,7 +342,7 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
 
     /**
      * Captures one small downsampled snapshot from the real live camera preview and renders
-     * cached thumbnails for all 12 built-in looks plus any saved custom looks.
+     * cached thumbnails for all 36 built-in looks plus any saved custom looks.
      */
     fun refreshLookThumbnails(previewView: PreviewView, force: Boolean = false) {
         val cached = container.lookThumbnailGenerator.getCachedThumbnails()
@@ -731,11 +731,19 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     fun selectLook(params: ColorGradeParams, persist: Boolean = true) {
         _uiState.update { it.copy(activeGradeParams = params) }
         if (persist && params.isBuiltIn) {
-            updateSettings {
-                it.copy(
+            updateSettings { current ->
+                val updatedRecents = if (params.profileType == ColorProfileType.ORIGINAL) {
+                    current.recentLookIds
+                } else {
+                    (listOf(params.profileId) + current.recentLookIds)
+                        .distinct()
+                        .take(io.github.mananmodi1487.lumora.data.SettingsRepository.MAX_RECENT_LOOKS)
+                }
+                current.copy(
                     selectedLookId = params.profileId,
                     defaultProfileType = params.profileType,
-                    defaultIntensity = if (params.profileType == ColorProfileType.ORIGINAL) it.defaultIntensity else params.intensity
+                    defaultIntensity = if (params.profileType == ColorProfileType.ORIGINAL) current.defaultIntensity else params.intensity,
+                    recentLookIds = updatedRecents
                 )
             }
         }
@@ -748,6 +756,21 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
 
     fun selectCustomProfile(params: ColorGradeParams) {
         _uiState.update { it.copy(activeGradeParams = params) }
+        updateSettings { current ->
+            val updatedRecents = (listOf(params.profileId) + current.recentLookIds)
+                .distinct()
+                .take(io.github.mananmodi1487.lumora.data.SettingsRepository.MAX_RECENT_LOOKS)
+            current.copy(recentLookIds = updatedRecents)
+        }
+    }
+
+    fun toggleFavoriteLook(profileId: String) {
+        updateSettings { current ->
+            val nextFavs = current.favoriteLookIds.toMutableSet().apply {
+                if (!add(profileId)) remove(profileId)
+            }
+            current.copy(favoriteLookIds = nextFavs)
+        }
     }
 
     fun updateProfileIntensity(intensity: Float) {

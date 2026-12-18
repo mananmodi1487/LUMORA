@@ -8,7 +8,7 @@ LUMORA does **not** claim ownership over any third-party libraries, fonts, icons
 | --- | --- | --- |
 | AndroidX Core, Activity, Lifecycle, Navigation, Room, DataStore | `androidx.*` | Apache-2.0 |
 | Jetpack Compose UI & Material 3 | `androidx.compose.*` | Apache-2.0 |
-| AndroidX CameraX (`core`, `camera2`, `lifecycle`, `view`, `video`, `extensions` `1.6.2`) | `androidx.camera.*` | Apache-2.0 |
+| AndroidX CameraX (`core`, `camera2`, `lifecycle`, `view`, `video`, `extensions` `1.7.0`) | `androidx.camera.*` | Apache-2.0 |
 | ML Kit Selfie Segmentation (bundled offline model weights) | `com.google.mlkit:segmentation-selfie:16.0.0-beta6` | Google APIs Terms of Service / Apache-2.0 samples |
 | Material Symbols / Icons | `androidx.compose.material:material-icons-*` | Apache-2.0 |
 | Kotlin Standard Library & Coroutines | `org.jetbrains.kotlinx:*` | Apache-2.0 |

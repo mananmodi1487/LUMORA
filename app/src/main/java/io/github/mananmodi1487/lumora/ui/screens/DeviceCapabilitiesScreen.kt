@@ -97,7 +97,7 @@ fun DeviceCapabilitiesScreen(
                         LabeledMetricRow("Everyday Photo Pipeline", "Single-frame ~12 MP binned output, JPEG 95 (fast latency)")
                         LabeledMetricRow("Pro High Resolution", "Opt-in max sensor resolution on Pro screen")
                         LabeledMetricRow("Night Mode Burst", "Bounded 4-frame 1× exposure alignment (on-device)")
-                        LabeledMetricRow("CameraX Version", "1.6.2 (core, camera2, lifecycle, view, video, extensions)")
+                        LabeledMetricRow("CameraX Version", "1.7.0 (core, camera2, lifecycle, view, video, extensions)")
                         LabeledMetricRow("Portrait Segmentation", "ML Kit Selfie Segmentation (bundled offline .tflite + native runtime)")
                         val ext = capabilities.extensions
                         LabeledMetricRow(
