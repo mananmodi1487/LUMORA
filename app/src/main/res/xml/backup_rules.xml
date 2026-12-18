@@ -2,7 +2,7 @@
 <!--
    Auto Backup exclusion rules for Android 11 (API 30) and lower.
    Pairs with android:allowBackup="false" so no app-private files, databases,
-   shared preferences, unedited originals, or imported ONNX models are backed up.
+   shared preferences, or unedited originals are backed up.
 -->
 <full-backup-content>
     <exclude domain="root" path="." />

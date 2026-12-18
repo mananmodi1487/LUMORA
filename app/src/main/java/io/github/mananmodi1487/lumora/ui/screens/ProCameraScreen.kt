@@ -126,7 +126,8 @@ fun ProCameraScreen(
             onApplyLookEffect = viewModel::applyPreviewLookEffect,
             onZoomBy = viewModel::zoomBy,
             onTapToFocus = viewModel::tapToFocus,
-            onExposureOffsetChange = viewModel::setQuickExposureOffset
+            onExposureOffsetChange = viewModel::setQuickExposureOffset,
+            applyLookEnabled = uiState.isSettingsLoaded
         ) {
             if (pro.showHistogram) {
                 LiveHistogramCard(

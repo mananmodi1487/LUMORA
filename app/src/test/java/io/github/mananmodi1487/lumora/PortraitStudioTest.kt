@@ -243,7 +243,6 @@ class PortraitStudioTest {
             isoMin = null, isoMax = null, exposureTimeMinNs = null, exposureTimeMaxNs = null,
             supportsManualFocus = false, minimumFocusDistance = 0f,
             supportsRawDng = false, supportsFlash = true,
-            maxTorchStrengthLevel = 1, defaultTorchStrengthLevel = 1,
             supportsAutofocus = true, supportedFocalLengthsMm = listOf(4.5f),
             maxPhotoWidth = 4000, maxPhotoHeight = 3000,
             supportedFpsRanges = emptyList(),
@@ -366,5 +365,17 @@ class PortraitStudioTest {
         assertTrue("Background corner should be dimmed/tinted ($cornerAlpha)", cornerAlpha > 80)
         assertTrue("Subject center should stay transparent ($centerAlpha)", centerAlpha < 15)
         stageOverlay.recycle()
+
+        // Verify LiveOverlayBuffer double-buffers & reuses Bitmaps across frames
+        val buffer = PortraitLightingEngine.LiveOverlayBuffer()
+        val preset = PortraitEditParams.forPreset(PortraitLightingPreset.STAGE_LIGHT, PortraitApertureStop.F2_0)
+        val first = PortraitLightingEngine.renderLivePreviewOverlay(mask, preset, buffer)
+        val second = PortraitLightingEngine.renderLivePreviewOverlay(mask, preset, buffer)
+        val third = PortraitLightingEngine.renderLivePreviewOverlay(mask, preset, buffer)
+        assertNotNull(first)
+        assertNotNull(second)
+        assertTrue("Double buffer should alternate two distinct slots", first !== second)
+        assertTrue("Third frame should reuse first Bitmap slot without reallocating", third === first)
+        buffer.release()
     }
 }

@@ -167,12 +167,8 @@ fun DeviceCapabilitiesScreen(
                             LabeledMetricRow("Manual Focus", if (sensor.supportsManualFocus) "Supported (${sensor.minimumFocusDistance} dpt)" else "Autofocus only")
                             LabeledMetricRow("RAW / DNG Capability", if (sensor.supportsRawDng) "Reported" else "JPEG Only")
                             LabeledMetricRow(
-                                "Flash & Torch",
-                                when {
-                                    !sensor.supportsFlash -> "None"
-                                    sensor.supportsTorchStrength -> "Available (${sensor.maxTorchStrengthLevel} torch levels)"
-                                    else -> "Available (on/off)"
-                                }
+                                "Photo Flash",
+                                if (sensor.supportsFlash) "Available (Off / Auto / On)" else "None"
                             )
                             LabeledMetricRow("Optical Stabilization (OIS)", if (sensor.supportsOis) "Supported" else "Not reported")
                             LabeledMetricRow("Video Stabilization", if (sensor.supportsVideoStabilization) "Supported" else "Not reported")

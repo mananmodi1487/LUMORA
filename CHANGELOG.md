@@ -5,19 +5,20 @@ All notable changes to **LUMORA CAMERA** (`io.github.mananmodi1487.lumora`) are 
 ## [0.1.1] — 2026-12-18 (Critical Bugfix, Performance & Size Release)
 
 ### Fixed
-- **Photo Flash Off/Auto/On:** Removed unconditional `CaptureRequest.CONTROL_AE_MODE_ON` override in `LumoraCameraController.applyProControls()` that blocked CameraX's flash AE modes (`AUTO_FLASH` / `ALWAYS_FLASH`); verified `hasFlashUnit()` handling, preserved rear flash mode across lens flips, and stopped auto-enabling torch on bind.
-- **Portrait Mode Live Preview Lag:** Removed the slow `PreviewView.bitmap` polling loop and forced `TextureView` mode; switched to CameraX YUV `ImageAnalysis` (`STRATEGY_KEEP_ONLY_LATEST`, `enableRawSizeMask()`, adaptive RAM-tier cadence, `ImageProxy.close()` on completion) over smooth `SurfaceView` (`PERFORMANCE`) with lightweight translucent overlay compositing.
+- **Photo Flash Off/Auto/On:** Removed unconditional `CaptureRequest.CONTROL_AE_MODE_ON` override in `LumoraCameraController.applyProControls()` that blocked CameraX's flash AE modes (`AUTO_FLASH` / `ALWAYS_FLASH`); added explicit `FlashApplyResult` error handling with state rollback, `flashMode: StateFlow<FlashModeOption>` sync, `hasFlashUnit()` guards, manual-exposure `AUTO` flash guard, clean AE restoration when exiting manual exposure, and rear flash preservation across lens flips.
+- **Portrait Mode Live Preview Lag:** Removed the slow `PreviewView.bitmap` polling loop and forced `TextureView` mode; switched to CameraX YUV `ImageAnalysis` (`STRATEGY_KEEP_ONLY_LATEST`, `enableRawSizeMask()`, adaptive RAM-tier cadence, `ImageProxy.close()` on completion) over smooth `SurfaceView` (`PERFORMANCE`) using a reusable double-buffered overlay (`LiveOverlayBuffer`), subtle GPU `Modifier.blur` edge softening (API 31+), and automatic overlay teardown when leaving Portrait mode.
 - **Portrait Still Photo Quality:** Replaced naive bilinear mask upsampling with edge-aware joint-bilateral guided refinement (`MaskRefinement.guidedUpsample`), resolution-scaled downsampled weighted optical bokeh blur, and low-confidence blur attenuation.
-- **Default Look Bug:** Changed default look from `Natural` to `Original` (`0%` untouched output) across `ColorProfileModels`, `SettingsDataStore`, `CameraViewModel`, and `EditorViewModel`, and fixed a cold-launch startup race where initial synthetic settings blocked real DataStore restoration.
+- **Default Look & Restoration Race:** Changed default look from `Natural` to `Original` (`0%` untouched output) across `ColorProfileModels`, `SettingsDataStore`, `CameraViewModel`, and `EditorViewModel`, and added an explicit `isSettingsLoaded` gate across `CameraUiState`, `bindCamera()`, and `CameraPreviewHost` so preview looks are never applied before DataStore restores the user's persisted selection.
+- **False Ultra-Wide Lens Detection:** Stopped advertising an optical ultra-wide button solely from `minZoomRatio <= 0.72f`; computed 35mm-equivalent focal lengths from `SENSOR_INFO_PHYSICAL_SIZE` and required `supportsLogicalMultiCamera == true` backed by verified physical camera metadata.
 - **CI Workflow Bugs:** Escaped backticks inside the release-notes heredoc and replaced SIGPIPE-prone piped `head` commands in `.github/workflows/android-ci.yml`; switched to safe `--clobber` uploads so prior release assets are never deleted before new uploads succeed.
 
 ### Changed
 - **APK Size Optimization:** Added `optimizedTesting` R8-minified, resource-shrunk build type with ProGuard rules for JNI/ML Kit/Room/CameraX, optional ABI splits (`arm64-v8a`, `armeabi-v7a`, `x86_64`), and compressed `jniLibs` packaging.
-- **Precision Optical Zoom Dial:** Wired zoom readout directly to observed CameraX `ZoomState` `LiveData` and refined `CircularZoomControl` styling with hairline ticks and calibrated icon toggle.
+- **iPhone-Style Optical Zoom Control:** Replaced the toggleable arc dial with compact circular verified optical lens buttons (`0.5×`, `1×`, `2×`, `3×` as supported by hardware) where press-and-hold horizontal drag reveals a scrolling precision zoom ruler with hairline ticks, optical dots, live `OPTICAL`/`DIGITAL` micro-label, and haptic detents, collapsing on release and synced directly to CameraX `ZoomState`.
 - **CameraX 1.7.0 & 36 Local Looks:** Built on CameraX `1.7.0` with 36 looks across 6 families, favorites, recents, and hold-to-compare preview.
 
 ### Removed
-- **Separate Torch Controls:** Removed Torch icon/button completely from `PhotoCameraScreen`, `NightCameraScreen`, and `VideoCameraScreen`.
+- **Complete Torch Removal:** Deleted `TorchState`, `isTorchActive`, `setTorchEnabled()`, `toggleTorch()`, `setTorchStrengthLevel()`, torch strength capability fields, `DeviceCapabilitiesScreen` torch rows, and all Torch icons/controls across camera screens (verified by reflection regression tests).
 
 ## [Unreleased] — Camera UX & Imaging Rebuild
 

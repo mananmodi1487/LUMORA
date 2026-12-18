@@ -38,23 +38,12 @@ enum class AspectRatioMode(val label: String, val ratioValue: Float) {
 
 /**
  * Photo flash mode strictly for still image capture (`ImageCapture.flashMode`).
- * Continuous illumination is intentionally separated into [TorchState].
+ * Separate continuous Torch controls have been removed from LUMORA.
  */
 enum class FlashModeOption(val label: String) {
     OFF("Off"),
     AUTO("Auto"),
     ON("On")
-}
-
-@Immutable
-data class TorchState(
-    val enabled: Boolean = false,
-    val strengthLevel: Int = 1,
-    val maxStrengthLevel: Int = 1,
-    val defaultStrengthLevel: Int = 1
-) {
-    val supportsVariableStrength: Boolean
-        get() = maxStrengthLevel > 1
 }
 
 enum class TimerOption(val seconds: Int, val label: String) {

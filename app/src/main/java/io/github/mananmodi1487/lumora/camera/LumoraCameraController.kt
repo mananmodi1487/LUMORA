@@ -79,6 +79,13 @@ data class LiveZoomState(
 )
 
 @Immutable
+data class FlashApplyResult(
+    val success: Boolean,
+    val appliedMode: FlashModeOption,
+    val reason: String? = null
+)
+
+@Immutable
 data class LiveExposureTelemetry(
     val iso: Int? = null,
     val exposureTimeNs: Long? = null,
@@ -138,8 +145,8 @@ class LumoraCameraController(
     private val _isBound = MutableStateFlow(false)
     val isBound: StateFlow<Boolean> = _isBound.asStateFlow()
 
-    private val _isTorchActive = MutableStateFlow(false)
-    val isTorchActive: StateFlow<Boolean> = _isTorchActive.asStateFlow()
+    private val _flashMode = MutableStateFlow(FlashModeOption.OFF)
+    val flashMode: StateFlow<FlashModeOption> = _flashMode.asStateFlow()
 
     @Volatile
     var computeFocusPeaking: Boolean = false
@@ -179,6 +186,9 @@ class LumoraCameraController(
 
     @Volatile
     private var activeFlashMode: FlashModeOption = FlashModeOption.OFF
+
+    @Volatile
+    private var lastManualExposureActive: Boolean = false
 
     private fun detachZoomObserver() {
         val observer = zoomStateObserver
@@ -259,7 +269,6 @@ class LumoraCameraController(
         cameraMode: CameraMode,
         aspectRatio: AspectRatioMode,
         flashMode: FlashModeOption,
-        torchEnabled: Boolean = false,
         proControls: ProControlsState,
         videoControls: VideoControlsState,
         supportsManualSensor: Boolean,
@@ -343,9 +352,12 @@ class LumoraCameraController(
 
                 if (samePipeline && preview != null) {
                     preview?.surfaceProvider = previewView.surfaceProvider
-                    disableTorchIfActive()
-                    applyFlashMode(flashMode)
                     applyProControls(proControls, supportsManualSensor)
+                    applyFlashMode(
+                        flashMode = flashMode,
+                        supportsManualSensor = supportsManualSensor,
+                        manualExposureEnabled = proControls.manualExposureEnabled
+                    )
                     return@addListener
                 }
 
@@ -649,10 +661,12 @@ class LumoraCameraController(
                     hasFlashUnit = hasFlash
                 )
 
-                // Never leave continuous torch interfering with still-photo flash mode
-                disableTorchIfActive()
-                applyFlashMode(flashMode)
                 applyProControls(proControls, supportsManualSensor)
+                applyFlashMode(
+                    flashMode = flashMode,
+                    supportsManualSensor = supportsManualSensor,
+                    manualExposureEnabled = proControls.manualExposureEnabled
+                )
             }.onFailure { err ->
                 _isBound.value = false
                 Log.e("LumoraCamera", "Camera bind failed", err)
@@ -675,51 +689,60 @@ class LumoraCameraController(
         cam.cameraControl.setZoomRatio(ratio.coerceIn(minZ, maxZ))
     }
 
-    fun applyFlashMode(flashMode: FlashModeOption) {
-        activeFlashMode = flashMode
+    /**
+     * Applies still-photo flash mode strictly to the active bound [ImageCapture] instance
+     * and returns an explicit [FlashApplyResult] so UI never shows ON if the camera command failed.
+     */
+    fun applyFlashMode(
+        flashMode: FlashModeOption,
+        supportsManualSensor: Boolean = false,
+        manualExposureEnabled: Boolean = lastManualExposureActive
+    ): FlashApplyResult {
         val cap = imageCapture
         if (cap == null) {
-            Log.d("LumoraCamera", "applyFlashMode($flashMode) deferred: imageCapture not yet bound")
-            return
+            val deferred = if (supportsManualSensor && manualExposureEnabled && flashMode == FlashModeOption.AUTO) {
+                FlashApplyResult(
+                    success = false,
+                    appliedMode = FlashModeOption.OFF,
+                    reason = "Auto flash requires auto exposure"
+                )
+            } else {
+                FlashApplyResult(success = true, appliedMode = flashMode)
+            }
+            activeFlashMode = deferred.appliedMode
+            _flashMode.value = deferred.appliedMode
+            Log.d("LumoraCamera", "applyFlashMode($flashMode) deferred: imageCapture not yet bound -> ${deferred.appliedMode}")
+            return deferred
         }
-        val cam = camera
-        val hasFlash = cam?.cameraInfo?.hasFlashUnit() ?: false
-        val effectiveOption = if (cam != null && !hasFlash && flashMode != FlashModeOption.OFF) {
-            Log.w("LumoraCamera", "Requested flashMode=$flashMode but active camera reports hasFlashUnit=false; forcing OFF")
-            FlashModeOption.OFF
-        } else {
-            flashMode
-        }
-        if (effectiveOption != FlashModeOption.OFF && _isTorchActive.value) {
-            disableTorchIfActive()
-        }
-        val mapped = mapFlashMode(effectiveOption)
-        runCatching {
+
+        val hasFlash = camera?.cameraInfo?.hasFlashUnit() == true
+        val safe = resolveSafeFlashMode(
+            requested = flashMode,
+            hasFlashUnit = hasFlash,
+            supportsManualSensor = supportsManualSensor,
+            manualExposureEnabled = manualExposureEnabled
+        )
+        val mapped = mapFlashMode(safe.appliedMode)
+        return try {
             cap.flashMode = mapped
-            Log.d("LumoraCamera", "Applied ImageCapture.flashMode=$mapped (option=$effectiveOption, hasFlash=$hasFlash)")
-        }.onFailure { err ->
+            activeFlashMode = safe.appliedMode
+            _flashMode.value = safe.appliedMode
+            Log.d(
+                "LumoraCamera",
+                "Applied ImageCapture.flashMode=$mapped (requested=$flashMode, applied=${safe.appliedMode}, hasFlash=$hasFlash, manualAE=$manualExposureEnabled)"
+            )
+            safe
+        } catch (err: Throwable) {
             Log.e("LumoraCamera", "Failed to apply ImageCapture.flashMode=$mapped", err)
+            val fallback = runCatching { mapCameraXToFlashMode(cap.flashMode) }.getOrDefault(activeFlashMode)
+            activeFlashMode = fallback
+            _flashMode.value = fallback
+            FlashApplyResult(
+                success = false,
+                appliedMode = fallback,
+                reason = err.localizedMessage ?: "Camera rejected flash mode change"
+            )
         }
-    }
-
-    private fun disableTorchIfActive() {
-        val cam = camera ?: return
-        if (_isTorchActive.value && cam.cameraInfo.hasFlashUnit()) {
-            runCatching { cam.cameraControl.enableTorch(false) }
-                .onFailure { err -> Log.w("LumoraCamera", "Failed disabling torch", err) }
-        }
-        _isTorchActive.value = false
-    }
-
-    fun setTorchEnabled(enabled: Boolean, onResult: ((Boolean) -> Unit)? = null) {
-        if (enabled) {
-            Log.w("LumoraCamera", "Torch activation ignored: separate torch control removed from ordinary camera UI")
-            _isTorchActive.value = false
-            onResult?.invoke(false)
-            return
-        }
-        disableTorchIfActive()
-        onResult?.invoke(false)
     }
 
     /**
@@ -775,10 +798,14 @@ class LumoraCameraController(
         val c2Control = Camera2CameraControl.from(cam.cameraControl)
         val options = CaptureRequestOptions.Builder()
 
+        val prevManual = lastManualExposureActive
+        val manualActive = shouldOverrideAeMode(supportsManualSensor, state.manualExposureEnabled)
+        lastManualExposureActive = manualActive
+
         // CRITICAL: Never force CONTROL_AE_MODE_ON via Camera2Interop during Auto exposure,
         // because that overrides CameraX's internal CONTROL_AE_MODE_ON_AUTO_FLASH / ALWAYS_FLASH
         // and prevents the physical flash LED from firing!
-        if (supportsManualSensor && state.manualExposureEnabled) {
+        if (manualActive) {
             options.setCaptureRequestOption(
                 CaptureRequest.CONTROL_AE_MODE,
                 CameraMetadata.CONTROL_AE_MODE_OFF
@@ -817,6 +844,16 @@ class LumoraCameraController(
         }
 
         c2Control.setCaptureRequestOptions(options.build())
+
+        // If transitioning back from manual exposure to AE, re-apply flash mode so CameraX
+        // immediately restores ON_AUTO_FLASH / ON_ALWAYS_FLASH metering.
+        if (prevManual && !manualActive && imageCapture != null) {
+            applyFlashMode(
+                flashMode = activeFlashMode,
+                supportsManualSensor = supportsManualSensor,
+                manualExposureEnabled = false
+            )
+        }
     }
 
     fun capturePhoto(
@@ -1000,9 +1037,38 @@ class LumoraCameraController(
             FlashModeOption.ON -> ImageCapture.FLASH_MODE_ON
         }
 
+        fun mapCameraXToFlashMode(mode: Int): FlashModeOption = when (mode) {
+            ImageCapture.FLASH_MODE_AUTO -> FlashModeOption.AUTO
+            ImageCapture.FLASH_MODE_ON -> FlashModeOption.ON
+            else -> FlashModeOption.OFF
+        }
+
         fun shouldOverrideAeMode(
             supportsManualSensor: Boolean,
             manualExposureEnabled: Boolean
         ): Boolean = supportsManualSensor && manualExposureEnabled
+
+        fun resolveSafeFlashMode(
+            requested: FlashModeOption,
+            hasFlashUnit: Boolean,
+            supportsManualSensor: Boolean,
+            manualExposureEnabled: Boolean
+        ): FlashApplyResult {
+            if (!hasFlashUnit && requested != FlashModeOption.OFF) {
+                return FlashApplyResult(
+                    success = false,
+                    appliedMode = FlashModeOption.OFF,
+                    reason = "Flash unavailable on this camera"
+                )
+            }
+            if (shouldOverrideAeMode(supportsManualSensor, manualExposureEnabled) && requested == FlashModeOption.AUTO) {
+                return FlashApplyResult(
+                    success = false,
+                    appliedMode = FlashModeOption.OFF,
+                    reason = "Auto flash requires auto exposure"
+                )
+            }
+            return FlashApplyResult(success = true, appliedMode = requested)
+        }
     }
 }

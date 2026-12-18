@@ -27,7 +27,6 @@ import io.github.mananmodi1487.lumora.domain.model.HslChannel
 import io.github.mananmodi1487.lumora.domain.model.LumoraLooks
 import io.github.mananmodi1487.lumora.domain.model.PhysicalLensDetail
 import io.github.mananmodi1487.lumora.domain.model.RgbCurves
-import io.github.mananmodi1487.lumora.domain.model.TorchState
 import io.github.mananmodi1487.lumora.domain.model.ZoomKind
 import io.github.mananmodi1487.lumora.processing.BitmapProcessingHelper
 import io.github.mananmodi1487.lumora.processing.MemoryBudgetManager
@@ -97,8 +96,6 @@ class ExampleRobolectricTest {
             minimumFocusDistance = 10f,
             supportsRawDng = true,
             supportsFlash = true,
-            maxTorchStrengthLevel = 5,
-            defaultTorchStrengthLevel = 2,
             supportsAutofocus = true,
             supportedFocalLengthsMm = listOf(4.7f),
             maxPhotoWidth = 4032,
@@ -147,6 +144,25 @@ class ExampleRobolectricTest {
         assertTrue(multiOptions.any { it.zoomRatio < 0.7f })
         assertTrue(multiOptions.any { it.zoomRatio == 1.0f })
         assertTrue(multiOptions.any { it.zoomRatio >= 2.8f })
+
+        // Critical regression guard: minZoom <= 0.72f WITHOUT logical multi-camera metadata
+        // must NEVER advertise a fake optical ultra-wide lens button!
+        val spoofedWideSensor = singleSensor.copy(
+            supportsLogicalMultiCamera = false,
+            physicalCameraIds = emptyList(),
+            physicalFocalLengthsMm = emptyList(),
+            physicalLenses = emptyList(),
+            minZoomRatio = 0.6f,
+            maxZoomRatio = 8.0f,
+            maxDigitalZoom = 8.0f
+        )
+        val spoofedOptions = manager.buildLensOptions(spoofedWideSensor, 0.6f, 8.0f)
+        assertFalse(
+            "Must not invent optical ultra-wide button without verified physical camera metadata",
+            spoofedOptions.any { it.id == "uw" }
+        )
+        assertEquals(1, spoofedOptions.size)
+        assertEquals("1x", spoofedOptions[0].label)
     }
 
     @Test
@@ -196,9 +212,39 @@ class ExampleRobolectricTest {
             )
         )
 
-        val torch = TorchState(enabled = false, strengthLevel = 3, maxStrengthLevel = 5, defaultStrengthLevel = 2)
-        assertTrue(torch.supportsVariableStrength)
-        assertFalse(torch.enabled)
+        // Verify explicit FlashApplyResult guards for missing flash hardware & manual exposure
+        val noFlashRes = io.github.mananmodi1487.lumora.camera.LumoraCameraController.resolveSafeFlashMode(
+            requested = FlashModeOption.ON,
+            hasFlashUnit = false,
+            supportsManualSensor = false,
+            manualExposureEnabled = false
+        )
+        assertFalse(noFlashRes.success)
+        assertEquals(FlashModeOption.OFF, noFlashRes.appliedMode)
+
+        val manualAutoRes = io.github.mananmodi1487.lumora.camera.LumoraCameraController.resolveSafeFlashMode(
+            requested = FlashModeOption.AUTO,
+            hasFlashUnit = true,
+            supportsManualSensor = true,
+            manualExposureEnabled = true
+        )
+        assertFalse(manualAutoRes.success)
+        assertEquals(FlashModeOption.OFF, manualAutoRes.appliedMode)
+
+        val manualOnRes = io.github.mananmodi1487.lumora.camera.LumoraCameraController.resolveSafeFlashMode(
+            requested = FlashModeOption.ON,
+            hasFlashUnit = true,
+            supportsManualSensor = true,
+            manualExposureEnabled = true
+        )
+        assertTrue(manualOnRes.success)
+        assertEquals(FlashModeOption.ON, manualOnRes.appliedMode)
+
+        // Regression guard: Torch methods must remain completely removed from ViewModel & Controller
+        val vmMethods = io.github.mananmodi1487.lumora.ui.viewmodel.CameraViewModel::class.java.declaredMethods.map { it.name }
+        assertTrue("CameraViewModel must not expose torch methods", vmMethods.none { it.contains("torch", ignoreCase = true) })
+        val ctrlMethods = io.github.mananmodi1487.lumora.camera.LumoraCameraController::class.java.declaredMethods.map { it.name }
+        assertTrue("LumoraCameraController must not expose torch methods", ctrlMethods.none { it.contains("torch", ignoreCase = true) })
     }
 
     @Test

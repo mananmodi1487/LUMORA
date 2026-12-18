@@ -38,7 +38,6 @@ import io.github.mananmodi1487.lumora.domain.model.PortraitEditParams
 import io.github.mananmodi1487.lumora.domain.model.PortraitLightingPreset
 import io.github.mananmodi1487.lumora.domain.model.ProControlsState
 import io.github.mananmodi1487.lumora.domain.model.TimerOption
-import io.github.mananmodi1487.lumora.domain.model.TorchState
 import io.github.mananmodi1487.lumora.domain.model.VideoControlsState
 import io.github.mananmodi1487.lumora.domain.model.ZoomKind
 import io.github.mananmodi1487.lumora.processing.PortraitLightingEngine
@@ -64,11 +63,11 @@ data class CameraUiState(
     val cameraMode: CameraMode = CameraMode.PHOTO,
     val isFrontCamera: Boolean = false,
     val flashMode: FlashModeOption = FlashModeOption.OFF,
-    val torchState: TorchState = TorchState(),
     val timerOption: TimerOption = TimerOption.OFF,
     val countdownRemainingSec: Int = 0,
     val aspectRatio: AspectRatioMode = AspectRatioMode.RATIO_4_3,
     val gridMode: GridOverlayMode = GridOverlayMode.NONE,
+    val isSettingsLoaded: Boolean = false,
     val activeGradeParams: ColorGradeParams = LumoraLooks.original(),
     val proControls: ProControlsState = ProControlsState(),
     val videoControls: VideoControlsState = VideoControlsState(),
@@ -158,6 +157,7 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     private val _livePortraitOverlay = MutableStateFlow<Bitmap?>(null)
     val livePortraitOverlay: StateFlow<Bitmap?> = _livePortraitOverlay.asStateFlow()
 
+    private val portraitOverlayBuffer = PortraitLightingEngine.LiveOverlayBuffer()
     private val portraitFrameBusy = AtomicBoolean(false)
     @Volatile
     private var lastPortraitFrameMs: Long = 0L
@@ -214,6 +214,7 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
                     state.copy(
                         gridMode = s.gridOverlay,
                         aspectRatio = s.aspectRatio,
+                        isSettingsLoaded = true,
                         activeGradeParams = restoredLook,
                         proControls = state.proControls.copy(
                             showLevelIndicator = s.showLevelIndicator,
@@ -224,12 +225,11 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
             }
         }
 
-        // Sync torch actual hardware state (always remains false in ordinary camera UI)
+        // Keep UI flashMode strictly synchronized with the actual CameraController flash state
         viewModelScope.launch {
-            container.cameraController.isTorchActive.collect { active ->
+            container.cameraController.flashMode.collect { actual ->
                 _uiState.update { cur ->
-                    if (cur.torchState.enabled == active) cur
-                    else cur.copy(torchState = cur.torchState.copy(enabled = active))
+                    if (cur.flashMode == actual) cur else cur.copy(flashMode = actual)
                 }
             }
         }
@@ -248,20 +248,12 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
                     maxZoom = resolvedMax,
                     opticalRatios = lenses.map { it.zoomRatio }
                 )
-                Triple(lenses, digitalStops, sensor)
-            }.distinctUntilChanged().collect { (lenses, stops, sensor) ->
+                lenses to digitalStops
+            }.distinctUntilChanged().collect { (lenses, stops) ->
                 _uiState.update { cur ->
                     cur.copy(
                         lensOptions = lenses,
                         digitalZoomStops = stops,
-                        torchState = cur.torchState.copy(
-                            maxStrengthLevel = sensor?.maxTorchStrengthLevel ?: 1,
-                            defaultStrengthLevel = sensor?.defaultTorchStrengthLevel ?: 1,
-                            strengthLevel = cur.torchState.strengthLevel.coerceIn(
-                                1,
-                                (sensor?.maxTorchStrengthLevel ?: 1).coerceAtLeast(1)
-                            )
-                        ),
                         zoomKind = container.capabilityManager.classifyZoom(cur.zoomRatio, lenses)
                     )
                 }
@@ -314,11 +306,7 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
                 state.copy(
                     capabilities = caps,
                     lensOptions = lenses,
-                    digitalZoomStops = stops,
-                    torchState = state.torchState.copy(
-                        maxStrengthLevel = activeSensor?.maxTorchStrengthLevel ?: 1,
-                        defaultStrengthLevel = activeSensor?.defaultTorchStrengthLevel ?: 1
-                    )
+                    digitalZoomStops = stops
                 )
             }
         }
@@ -408,7 +396,10 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
         val wantPeaking = state.cameraMode == CameraMode.PRO && state.proControls.focusPeakingEnabled
         val priority = resolveEffectiveCapturePriority(state, s)
 
-        applyPreviewLookEffect(previewView, state.activeGradeParams)
+        // Do not push a synthetic default look to the live preview before DataStore finishes restoring
+        if (state.isSettingsLoaded) {
+            applyPreviewLookEffect(previewView, state.activeGradeParams)
+        }
 
         val useBokehExt = state.cameraMode == CameraMode.PORTRAIT &&
             _portraitState.value.useOemBokehIfAvailable &&
@@ -426,7 +417,6 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
             cameraMode = state.cameraMode,
             aspectRatio = state.aspectRatio,
             flashMode = state.flashMode,
-            torchEnabled = false,
             proControls = state.proControls,
             videoControls = state.videoControls,
             supportsManualSensor = sensor?.supportsManualSensor == true,
@@ -476,6 +466,7 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
     fun clearPortraitLiveOverlay() {
         _livePortraitOverlay.value = null
         portraitDroppedFrames = 0
+        portraitOverlayBuffer.release()
         _portraitState.update { it.copy(liveSubjectDetected = false, liveProcessingMs = 0L, droppedFrames = 0) }
         container.portraitSegmentationEngine.resetTemporalState()
     }
@@ -511,7 +502,11 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
         ) { mask ->
             try {
                 if (mask != null && _uiState.value.cameraMode == CameraMode.PORTRAIT) {
-                    val overlay = PortraitLightingEngine.renderLivePreviewOverlay(mask, paramsSnapshot)
+                    val overlay = PortraitLightingEngine.renderLivePreviewOverlay(
+                        mask = mask,
+                        params = paramsSnapshot,
+                        buffer = portraitOverlayBuffer
+                    )
                     _livePortraitOverlay.value = overlay
                     _portraitState.update {
                         it.copy(
@@ -594,6 +589,10 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
 
     fun setCameraMode(mode: CameraMode, lifecycleOwner: LifecycleOwner? = null, previewView: PreviewView? = null) {
         if (_uiState.value.videoControls.isRecording || _uiState.value.isCapturing) return
+        val leavingPortrait = _uiState.value.cameraMode == CameraMode.PORTRAIT && mode != CameraMode.PORTRAIT
+        if (leavingPortrait) {
+            clearPortraitLiveOverlay()
+        }
         _uiState.update { state ->
             state.copy(
                 cameraMode = mode,
@@ -620,54 +619,43 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
                 zoomRatio = 1f,
                 zoomKind = ZoomKind.OPTICAL,
                 flashMode = restoredFlash,
-                torchState = it.torchState.copy(enabled = false),
                 cameraError = null
             )
         }
         bindCamera(lifecycleOwner, previewView)
     }
 
-    /** Cycles still-photo flash mode strictly (Off -> Auto -> On) on ImageCapture without touching Torch or rebinding. */
+    /**
+     * Cycles still-photo flash mode strictly (Off -> Auto -> On) on the active ImageCapture.
+     * Synchronizes UI strictly from the controller's explicit [FlashApplyResult] so failed
+     * commands never falsely display ON.
+     */
     fun cycleFlashMode() {
-        val hasFlash = telemetry.value.hasFlashUnit ||
-            (_uiState.value.capabilities.forFacing(_uiState.value.isFrontCamera)?.supportsFlash == true)
+        val state = _uiState.value
+        val sensor = state.capabilities.forFacing(state.isFrontCamera)
+        val hasFlash = telemetry.value.hasFlashUnit || (sensor?.supportsFlash == true)
         if (!hasFlash) {
             showToast("No flash unit on this camera")
             return
         }
-        val next = when (_uiState.value.flashMode) {
-            FlashModeOption.OFF -> FlashModeOption.AUTO
+        val manualExposureActive = sensor?.supportsManualSensor == true && state.proControls.manualExposureEnabled
+        val next = when (state.flashMode) {
+            FlashModeOption.OFF -> if (manualExposureActive) FlashModeOption.ON else FlashModeOption.AUTO
             FlashModeOption.AUTO -> FlashModeOption.ON
             FlashModeOption.ON -> FlashModeOption.OFF
         }
-        if (!_uiState.value.isFrontCamera) {
-            lastRearFlashMode = next
-        }
-        _uiState.update { it.copy(flashMode = next) }
-        container.cameraController.applyFlashMode(next)
-    }
-
-    /** Dedicated Continuous Torch toggle independent from still-photo Flash. Never restarts camera session. */
-    fun toggleTorch() {
-        val hasFlash = telemetry.value.hasFlashUnit ||
-            (_uiState.value.capabilities.forFacing(_uiState.value.isFrontCamera)?.supportsFlash == true)
-        if (!hasFlash) {
-            showToast("Torch unavailable on this camera")
-            return
-        }
-        val target = !_uiState.value.torchState.enabled
-        container.cameraController.setTorchEnabled(target) { actual ->
-            _uiState.update { it.copy(torchState = it.torchState.copy(enabled = actual)) }
-            if (target && !actual) {
-                showToast("Could not enable torch")
+        val result = container.cameraController.applyFlashMode(
+            flashMode = next,
+            supportsManualSensor = sensor?.supportsManualSensor == true,
+            manualExposureEnabled = state.proControls.manualExposureEnabled
+        )
+        _uiState.update { it.copy(flashMode = result.appliedMode) }
+        if (result.success) {
+            if (!state.isFrontCamera) {
+                lastRearFlashMode = result.appliedMode
             }
-        }
-    }
-
-    fun setTorchStrengthLevel(level: Int) {
-        val maxL = _uiState.value.torchState.maxStrengthLevel.coerceAtLeast(1)
-        _uiState.update {
-            it.copy(torchState = it.torchState.copy(strengthLevel = level.coerceIn(1, maxL)))
+        } else {
+            showToast(result.reason ?: "Flash mode unavailable")
         }
     }
 
@@ -831,6 +819,18 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
 
         _uiState.update { it.copy(proControls = next) }
         container.cameraController.applyProControls(next, supportsManual)
+
+        // Manual exposure (CONTROL_AE_MODE_OFF) disables auto-flash metering safely
+        val enablingManual = !prev.manualExposureEnabled && next.manualExposureEnabled && supportsManual
+        if (enablingManual && _uiState.value.flashMode == FlashModeOption.AUTO) {
+            val result = container.cameraController.applyFlashMode(
+                flashMode = FlashModeOption.OFF,
+                supportsManualSensor = supportsManual,
+                manualExposureEnabled = true
+            )
+            _uiState.update { it.copy(flashMode = result.appliedMode) }
+            showToast("Manual exposure enabled — Auto flash turned off")
+        }
 
         val analysisNeedChanged = (prev.focusPeakingEnabled != next.focusPeakingEnabled) ||
             (prev.showHistogram != next.showHistogram)
@@ -1151,6 +1151,7 @@ class CameraViewModel(private val container: LumoraAppContainer) : ViewModel() {
         processingJob?.cancel()
         stopSensors()
         container.lookThumbnailGenerator.clear()
+        portraitOverlayBuffer.release()
         container.portraitSegmentationEngine.close()
         container.cameraController.shutdown()
     }

@@ -66,18 +66,61 @@ object PortraitLightingEngine {
     }
 
     /**
+     * Reusable double-buffered container for live Portrait preview overlays.
+     * Alternates between two compact mask-sized Bitmaps so Compose never reads a
+     * Bitmap while the background worker writes the next inference update.
+     */
+    class LiveOverlayBuffer {
+        private var pixelScratch: IntArray = IntArray(0)
+        private var slotA: Bitmap? = null
+        private var slotB: Bitmap? = null
+        private var useSlotA: Boolean = true
+
+        fun acquireAndFill(width: Int, height: Int, writer: (IntArray) -> Unit): Bitmap {
+            val needed = width * height
+            if (pixelScratch.size != needed) {
+                pixelScratch = IntArray(needed)
+            }
+            writer(pixelScratch)
+
+            val candidate = if (useSlotA) slotA else slotB
+            val target = if (candidate != null && !candidate.isRecycled &&
+                candidate.width == width && candidate.height == height
+            ) {
+                candidate
+            } else {
+                candidate?.takeIf { !it.isRecycled }?.recycle()
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { created ->
+                    if (useSlotA) slotA = created else slotB = created
+                }
+            }
+            target.setPixels(pixelScratch, 0, width, 0, 0, width, height)
+            useSlotA = !useSlotA
+            return target
+        }
+
+        fun release() {
+            runCatching { slotA?.takeIf { !it.isRecycled }?.recycle() }
+            runCatching { slotB?.takeIf { !it.isRecycled }?.recycle() }
+            slotA = null
+            slotB = null
+            pixelScratch = IntArray(0)
+        }
+    }
+
+    /**
      * Ultra-lightweight translucent overlay bitmap generated purely from the raw-size [mask]
      * for live Portrait Studio viewfinder preview. Zero `PreviewView.bitmap` readback, zero
      * full-frame blur on CPU — keeps camera preview locked to smooth hardware SurfaceView FPS!
      */
     fun renderLivePreviewOverlay(
         mask: SubjectMask,
-        params: PortraitEditParams
+        params: PortraitEditParams,
+        buffer: LiveOverlayBuffer? = null
     ): Bitmap? {
         if (!mask.hasSubject || mask.width < 8 || mask.height < 8) return null
         val mw = mask.width
         val mh = mask.height
-        val pixels = IntArray(mw * mh)
         val intensity = params.effectIntensity.coerceIn(0f, 1f)
         val preset = params.preset
         val blurHint = (params.effectiveBlurStrength * mask.confidenceBlurScale * 0.28f).coerceIn(0f, 0.34f)
@@ -96,50 +139,59 @@ object PortraitLightingEngine {
 
         if (bgAlphaMax < 0.02f && rimStrength < 0.02f) return null
 
-        for (y in 0 until mh) {
-            val row = y * mw
-            val ny = if (mh > 1) y.toFloat() / (mh - 1) else 0.5f
-            for (x in 0 until mw) {
-                val idx = row + x
-                val fg = mask.alpha[idx]
-                val bg = 1f - fg
-                var outR = bgBaseR.toFloat()
-                var outG = bgBaseG.toFloat()
-                var outB = bgBaseB.toFloat()
-                var outA = bg * bgAlphaMax
+        val fillOverlay: (IntArray) -> Unit = { pixels ->
+            for (y in 0 until mh) {
+                val row = y * mw
+                val ny = if (mh > 1) y.toFloat() / (mh - 1) else 0.5f
+                for (x in 0 until mw) {
+                    val idx = row + x
+                    val fg = mask.alpha[idx]
+                    val bg = 1f - fg
+                    var outR = bgBaseR.toFloat()
+                    var outG = bgBaseG.toFloat()
+                    var outB = bgBaseB.toFloat()
+                    var outA = bg * bgAlphaMax
 
-                // Subtle radial studio depth vignette
-                if (bg > 0.08f) {
-                    val dx = (if (mw > 1) x.toFloat() / (mw - 1) else 0.5f) - 0.5f
-                    val dy = ny - 0.45f
-                    val vig = (0.78f + sqrt(dx * dx + dy * dy) * 0.44f).coerceIn(0.75f, 1.15f)
-                    outA = (outA * vig).coerceIn(0f, 0.78f)
-                }
-
-                // Subtle contour rim highlight along live subject edge
-                if (rimStrength > 0.02f && x in 1 until mw - 1 && y in 1 until mh - 1) {
-                    val gx = mask.alpha[idx + 1] - mask.alpha[idx - 1]
-                    val gy = mask.alpha[idx + mw] - mask.alpha[idx - mw]
-                    val edge = sqrt(gx * gx + gy * gy).coerceIn(0f, 1f)
-                    if (edge > 0.14f && fg > 0.22f) {
-                        val boost = edge * rimStrength * fg
-                        outR = 250f
-                        outG = 248f
-                        outB = 244f
-                        outA = max(outA, boost).coerceIn(0f, 0.55f)
+                    // Subtle radial studio depth vignette
+                    if (bg > 0.08f) {
+                        val dx = (if (mw > 1) x.toFloat() / (mw - 1) else 0.5f) - 0.5f
+                        val dy = ny - 0.45f
+                        val vig = (0.78f + sqrt(dx * dx + dy * dy) * 0.44f).coerceIn(0.75f, 1.15f)
+                        outA = (outA * vig).coerceIn(0f, 0.78f)
                     }
-                }
 
-                val ai = (outA * 255f + 0.5f).toInt().coerceIn(0, 255)
-                val ri = outR.toInt().coerceIn(0, 255)
-                val gi = outG.toInt().coerceIn(0, 255)
-                val bi = outB.toInt().coerceIn(0, 255)
-                pixels[idx] = (ai shl 24) or (ri shl 16) or (gi shl 8) or bi
+                    // Subtle contour rim highlight along live subject edge
+                    if (rimStrength > 0.02f && x in 1 until mw - 1 && y in 1 until mh - 1) {
+                        val gx = mask.alpha[idx + 1] - mask.alpha[idx - 1]
+                        val gy = mask.alpha[idx + mw] - mask.alpha[idx - mw]
+                        val edge = sqrt(gx * gx + gy * gy).coerceIn(0f, 1f)
+                        if (edge > 0.14f && fg > 0.22f) {
+                            val boost = edge * rimStrength * fg
+                            outR = 250f
+                            outG = 248f
+                            outB = 244f
+                            outA = max(outA, boost).coerceIn(0f, 0.55f)
+                        }
+                    }
+
+                    val ai = (outA * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    val ri = outR.toInt().coerceIn(0, 255)
+                    val gi = outG.toInt().coerceIn(0, 255)
+                    val bi = outB.toInt().coerceIn(0, 255)
+                    pixels[idx] = (ai shl 24) or (ri shl 16) or (gi shl 8) or bi
+                }
             }
         }
-        val bmp = Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888)
-        bmp.setPixels(pixels, 0, mw, 0, 0, mw, mh)
-        return bmp
+
+        return if (buffer != null) {
+            buffer.acquireAndFill(mw, mh, fillOverlay)
+        } else {
+            val pixels = IntArray(mw * mh)
+            fillOverlay(pixels)
+            val bmp = Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888)
+            bmp.setPixels(pixels, 0, mw, 0, 0, mw, mh)
+            bmp
+        }
     }
 
     /**

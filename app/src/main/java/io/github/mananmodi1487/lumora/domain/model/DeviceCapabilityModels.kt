@@ -12,7 +12,8 @@ enum class DeviceRamTier(val label: String) {
 data class PhysicalLensDetail(
     val cameraId: String,
     val focalLengthMm: Float,
-    val equivalentZoomRatio: Float
+    val equivalentZoomRatio: Float,
+    val equivalent35mmFocalLengthMm: Float? = null
 )
 
 @Immutable
@@ -30,8 +31,6 @@ data class CameraSensorCapability(
     val minimumFocusDistance: Float,
     val supportsRawDng: Boolean,
     val supportsFlash: Boolean,
-    val maxTorchStrengthLevel: Int = 1,
-    val defaultTorchStrengthLevel: Int = 1,
     val supportsAutofocus: Boolean,
     val supportedFocalLengthsMm: List<Float>,
     val maxPhotoWidth: Int,
@@ -54,9 +53,6 @@ data class CameraSensorCapability(
 ) {
     val supportsAdjustableAperture: Boolean
         get() = availableApertures.size >= 2
-
-    val supportsTorchStrength: Boolean
-        get() = supportsFlash && maxTorchStrengthLevel > 1
 
     val maxMegapixelsText: String
         get() = if (maxPhotoWidth > 0 && maxPhotoHeight > 0) {

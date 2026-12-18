@@ -120,7 +120,8 @@ fun NightCameraScreen(
             onApplyLookEffect = viewModel::applyPreviewLookEffect,
             onZoomBy = viewModel::zoomBy,
             onTapToFocus = viewModel::tapToFocus,
-            onExposureOffsetChange = viewModel::setQuickExposureOffset
+            onExposureOffsetChange = viewModel::setQuickExposureOffset,
+            applyLookEnabled = uiState.isSettingsLoaded
         ) {
             AnimatedVisibility(
                 visible = uiState.nightBurstProgressText != null || uiState.isProcessingCapture,

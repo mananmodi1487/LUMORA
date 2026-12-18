@@ -13,6 +13,7 @@ import io.github.mananmodi1487.lumora.domain.model.PhysicalLensDetail
 import io.github.mananmodi1487.lumora.domain.model.ZoomKind
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 class DeviceCapabilityManager(private val context: Context) {
 
@@ -110,17 +111,6 @@ class DeviceCapabilityManager(private val context: Context) {
             afModes.contains(CameraMetadata.CONTROL_AF_MODE_OFF)
 
         val supportsFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-        val maxTorchLevel = if (supportsFlash && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            (chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1).coerceAtLeast(1)
-        } else {
-            1
-        }
-        val defaultTorchLevel = if (supportsFlash && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            (chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_DEFAULT_LEVEL) ?: 1)
-                .coerceIn(1, maxTorchLevel)
-        } else {
-            1
-        }
 
         val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
             ?.toList()
@@ -156,6 +146,8 @@ class DeviceCapabilityManager(private val context: Context) {
         }
 
         val mainFocal = focalLengths.firstOrNull()
+        val mainSensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        val mainEq35 = computeEquivalent35mm(mainFocal, mainSensorSize?.width, mainSensorSize?.height)
         val physicalDetails = mutableListOf<PhysicalLensDetail>()
         val physicalFocals = mutableListOf<Float>()
         for (pid in physicalIds) {
@@ -163,13 +155,20 @@ class DeviceCapabilityManager(private val context: Context) {
                 val pChars = manager.getCameraCharacteristics(pid)
                 val pFocal = pChars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
                 if (pFocal != null && pFocal > 0f) {
+                    val pSensorSize = pChars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                    val pEq35 = computeEquivalent35mm(pFocal, pSensorSize?.width, pSensorSize?.height)
                     physicalFocals.add(pFocal)
-                    val ratio = if (mainFocal != null && mainFocal > 0f) pFocal / mainFocal else 1f
+                    val ratio = when {
+                        pEq35 != null && mainEq35 != null && mainEq35 > 0f -> pEq35 / mainEq35
+                        mainFocal != null && mainFocal > 0f -> pFocal / mainFocal
+                        else -> 1f
+                    }
                     physicalDetails.add(
                         PhysicalLensDetail(
                             cameraId = pid,
                             focalLengthMm = pFocal,
-                            equivalentZoomRatio = ratio
+                            equivalentZoomRatio = ratio,
+                            equivalent35mmFocalLengthMm = pEq35
                         )
                     )
                 }
@@ -206,8 +205,6 @@ class DeviceCapabilityManager(private val context: Context) {
             minimumFocusDistance = minFocusDist,
             supportsRawDng = supportsRawDng,
             supportsFlash = supportsFlash,
-            maxTorchStrengthLevel = maxTorchLevel,
-            defaultTorchStrengthLevel = defaultTorchLevel,
             supportsAutofocus = supportsAutofocus,
             supportedFocalLengthsMm = focalLengths,
             maxPhotoWidth = maxSize?.width ?: 0,
@@ -232,7 +229,8 @@ class DeviceCapabilityManager(private val context: Context) {
 
     /**
      * Separates true physical/optical lens buttons from digital zoom.
-     * Never invents optical labels for digital crop and never artificially caps maxZoom at 4x or 5x.
+     * NEVER advertises an optical ultra-wide button solely because `minZoom <= 0.72f`;
+     * requires logical multi-camera metadata backed by actual physical camera focal lengths.
      */
     fun buildLensOptions(
         sensor: CameraSensorCapability?,
@@ -243,24 +241,48 @@ class DeviceCapabilityManager(private val context: Context) {
         val mainFocal = sensor?.supportedFocalLengthsMm?.firstOrNull()
         val physicalLenses = sensor?.physicalLenses.orEmpty()
         val physicalFocals = sensor?.physicalFocalLengthsMm.orEmpty()
-        val hasMultiPhysical = physicalFocals.size >= 2 ||
-            (sensor?.supportsLogicalMultiCamera == true && (sensor.physicalCameraIds.size >= 2))
+        val isVerifiedMultiCamera = sensor?.supportsLogicalMultiCamera == true &&
+            (physicalLenses.size >= 2 || physicalFocals.size >= 2 || sensor.physicalCameraIds.size >= 2)
 
-        if (minZoom <= 0.72f) {
-            val ultraRatio = minZoom.coerceAtLeast(0.4f)
-            val rounded = ((ultraRatio * 10f).roundToInt() / 10f)
-            val uwDetail = physicalLenses.minByOrNull { it.focalLengthMm }
-            options.add(
-                LensOption(
-                    id = "uw",
-                    label = formatZoomLabel(rounded),
-                    zoomRatio = ultraRatio,
-                    focalLengthMm = uwDetail?.focalLengthMm ?: mainFocal?.let { it * ultraRatio },
-                    isPhysicalCamera = true,
-                    physicalCameraId = uwDetail?.cameraId,
-                    zoomKind = ZoomKind.OPTICAL
+        // Resolve the physical main lens baseline (closest to 1.0x or median focal length)
+        val mainPhysical = physicalLenses.minByOrNull { abs(it.equivalentZoomRatio - 1f) }
+        val mainRefFocal = mainPhysical?.focalLengthMm ?: mainFocal
+        val mainRefEq35 = mainPhysical?.equivalent35mmFocalLengthMm
+
+        fun lensRatioRelativeToMain(lens: PhysicalLensDetail): Float = when {
+            lens.equivalent35mmFocalLengthMm != null && mainRefEq35 != null && mainRefEq35 > 0f ->
+                lens.equivalent35mmFocalLengthMm / mainRefEq35
+            mainRefFocal != null && mainRefFocal > 0f -> lens.focalLengthMm / mainRefFocal
+            else -> lens.equivalentZoomRatio
+        }
+
+        // Ultra-wide: ONLY expose optical UW when backed by verified physical camera metadata
+        if (isVerifiedMultiCamera && minZoom < 0.92f) {
+            val verifiedUw = physicalLenses
+                .filter { lens -> lensRatioRelativeToMain(lens) <= 0.78f }
+                .minByOrNull { lensRatioRelativeToMain(it) }
+                ?: if (physicalLenses.isEmpty() && mainRefFocal != null && mainRefFocal > 0f) {
+                    physicalFocals.firstOrNull { it <= mainRefFocal * 0.78f }?.let { uwF ->
+                        PhysicalLensDetail(cameraId = "", focalLengthMm = uwF, equivalentZoomRatio = uwF / mainRefFocal)
+                    }
+                } else null
+
+            if (verifiedUw != null) {
+                val computedRatio = lensRatioRelativeToMain(verifiedUw)
+                    .coerceIn(minZoom.coerceAtLeast(0.4f), 0.92f)
+                val rounded = ((computedRatio * 10f).roundToInt() / 10f).coerceIn(0.4f, 0.9f)
+                options.add(
+                    LensOption(
+                        id = "uw",
+                        label = formatZoomLabel(rounded),
+                        zoomRatio = minZoom.coerceAtLeast(0.4f),
+                        focalLengthMm = verifiedUw.focalLengthMm,
+                        isPhysicalCamera = true,
+                        physicalCameraId = verifiedUw.cameraId.ifEmpty { null },
+                        zoomKind = ZoomKind.OPTICAL
+                    )
                 )
-            )
+            }
         }
 
         options.add(
@@ -268,26 +290,26 @@ class DeviceCapabilityManager(private val context: Context) {
                 id = "wide",
                 label = "1x",
                 zoomRatio = 1f.coerceIn(minZoom, maxZoom),
-                focalLengthMm = mainFocal,
+                focalLengthMm = mainRefFocal,
                 isPhysicalCamera = true,
-                physicalCameraId = sensor?.cameraId,
+                physicalCameraId = mainPhysical?.cameraId?.ifEmpty { null } ?: sensor?.cameraId,
                 zoomKind = ZoomKind.OPTICAL
             )
         )
 
-        // Add optical telephoto buttons strictly when backed by real physical focal lengths
-        if (hasMultiPhysical && mainFocal != null && mainFocal > 0f) {
+        // Telephoto: ONLY expose optical telephoto buttons when backed by verified physical cameras
+        if (isVerifiedMultiCamera && mainRefFocal != null && mainRefFocal > 0f) {
             val teleDetails = if (physicalLenses.isNotEmpty()) {
-                physicalLenses.filter { it.focalLengthMm >= mainFocal * 1.55f }
+                physicalLenses.filter { lensRatioRelativeToMain(it) >= 1.55f }
             } else {
-                physicalFocals.filter { it >= mainFocal * 1.55f }.map {
-                    PhysicalLensDetail(cameraId = "", focalLengthMm = it, equivalentZoomRatio = it / mainFocal)
+                physicalFocals.filter { it >= mainRefFocal * 1.55f }.map {
+                    PhysicalLensDetail(cameraId = "", focalLengthMm = it, equivalentZoomRatio = it / mainRefFocal)
                 }
-            }.sortedBy { it.focalLengthMm }
+            }.sortedBy { lensRatioRelativeToMain(it) }
 
             val addedRatios = mutableListOf(1f)
             for (tele in teleDetails) {
-                val rawRatio = tele.focalLengthMm / mainFocal
+                val rawRatio = lensRatioRelativeToMain(tele)
                 val roundedRatio = when {
                     rawRatio >= 8.5f -> 10f
                     rawRatio >= 4.2f -> (rawRatio.roundToInt()).toFloat()
@@ -312,6 +334,20 @@ class DeviceCapabilityManager(private val context: Context) {
         }
 
         return options
+    }
+
+    private fun computeEquivalent35mm(
+        focalLengthMm: Float?,
+        sensorWidthMm: Float?,
+        sensorHeightMm: Float?
+    ): Float? {
+        if (focalLengthMm == null || focalLengthMm <= 0f) return null
+        if (sensorWidthMm == null || sensorHeightMm == null || sensorWidthMm <= 0f || sensorHeightMm <= 0f) {
+            return null
+        }
+        val sensorDiagMm = sqrt(sensorWidthMm * sensorWidthMm + sensorHeightMm * sensorHeightMm)
+        if (sensorDiagMm <= 0f) return null
+        return focalLengthMm * (43.2666f / sensorDiagMm)
     }
 
     /**

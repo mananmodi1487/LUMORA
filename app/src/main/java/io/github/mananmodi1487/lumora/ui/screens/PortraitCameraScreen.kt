@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -172,11 +173,14 @@ fun PortraitCameraScreen(
             // Live segmented portrait preview overlay (hidden while user holds Before/After)
             val overlayBmp = liveOverlay
             if (!showOriginalHold && overlayBmp != null && !overlayBmp.isRecycled) {
+                val featherDp = (params.effectiveBlurStrength * 6f).coerceIn(0f, 6f).dp
                 Image(
                     bitmap = overlayBmp.asImageBitmap(),
                     contentDescription = "Live portrait lighting preview",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (featherDp > 0.5.dp) Modifier.blur(featherDp) else Modifier)
                 )
             }
 

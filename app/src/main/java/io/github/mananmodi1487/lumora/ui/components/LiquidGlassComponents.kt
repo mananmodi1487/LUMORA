@@ -628,12 +628,14 @@ fun ApertureRulerControl(
 }
 
 /**
- * Signature LUMORA Circular Rotary Zoom Dial:
- * - Compact optical lens pills (`0.5x`, `1x`, `3x`, etc.) always visible when collapsed.
- * - Tapping/dragging the central current-zoom indicator expands the curved rotary arc dial.
- * - Logarithmic drag across the TRUE hardware min..max zoom range (never capped at 5x/10x).
- * - Distinct tactile ticks at real optical physical lenses + digital stops.
- * - Honest `OPTICAL` / `DIGITAL` badge and zero camera rebind during zoom.
+ * Apple iPhone-inspired precision zoom control:
+ * - Collapsed state: sleek, compact circular magnification buttons matching verified hardware
+ *   lenses (`0.5x`, `1x`, `2x`, `3x`, etc.). Never invents fake optical labels.
+ * - Single tap on any lens circle selects that magnification immediately.
+ * - Press-and-hold + horizontal drag reveals a minimalist scrolling precision zoom ruler
+ *   with calibrated hairline ticks, center reticle, real-time tabular readout, honest
+ *   `OPTICAL` / `DIGITAL` micro-label, and tactile detent haptics. Collapses on release.
+ * - Shares the exact same observed CameraX `ZoomState` with pinch-to-zoom.
  */
 @Composable
 fun CircularZoomControl(
@@ -646,9 +648,11 @@ fun CircularZoomControl(
     onSelectZoom: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var dialExpanded by remember { mutableStateOf(false) }
+    var rulerExpanded by remember { mutableStateOf(false) }
+    var isDraggingRuler by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalReducedMotion.current
+    val density = LocalDensity.current
     val safeMin = minOf(minZoom, 1f).coerceAtLeast(0.4f)
     val safeMax = maxOf(maxZoom, 1f).coerceAtLeast(safeMin + 0.05f)
     val canZoom = safeMax > safeMin + 0.1f
@@ -670,125 +674,88 @@ fun CircularZoomControl(
     val animatedFrac by animateFloatAsState(
         targetValue = ratioToFraction(zoomRatio),
         animationSpec = LumoraMotion.tactileSpring(reducedMotion),
-        label = "zoom_arc_fraction"
+        label = "zoom_ruler_fraction"
     )
 
     var lastTickStop by remember { mutableFloatStateOf(zoomRatio) }
+    var dragOriginZoom by remember { mutableFloatStateOf(zoomRatio) }
+    var dragAccumPx by remember { mutableFloatStateOf(0f) }
+    val fullRangeSpanPx = with(density) { 260.dp.toPx() }
+
+    // Apply zoom delta smoothly with subtle haptic ticks at optical detents and regular intervals
+    fun applyRulerDrag(deltaPx: Float) {
+        dragAccumPx += deltaPx
+        val baseFrac = ratioToFraction(dragOriginZoom)
+        // Dragging left zooms in (like rotating a physical lens ring / iPhone ruler)
+        val nextFrac = (baseFrac - (dragAccumPx / fullRangeSpanPx)).coerceIn(0f, 1f)
+        val rawRatio = fractionToRatio(nextFrac)
+        val snapped = lensOptions.firstOrNull { abs(rawRatio - it.zoomRatio) < 0.045f }?.zoomRatio ?: rawRatio
+
+        val crossedOptical = lensOptions.any {
+            abs(snapped - it.zoomRatio) < 0.012f && abs(lastTickStop - it.zoomRatio) >= 0.025f
+        }
+        val crossedStep = abs(snapped - lastTickStop) >= maxOf(0.12f, snapped * 0.065f)
+        if (crossedOptical || crossedStep) {
+            lastTickStop = snapped
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        onSelectZoom(snapped)
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Precision curved rotary optical dial (collapsed by default for clean viewfinder)
+        // Horizontal precision zoom ruler (revealed strictly while pressing/holding & dragging)
         AnimatedVisibility(
-            visible = dialExpanded && canZoom,
-            enter = fadeIn(LumoraMotion.quickTween(reducedMotion, 140)) + expandVertically(),
-            exit = fadeOut(LumoraMotion.quickTween(reducedMotion, 110)) + shrinkVertically()
+            visible = rulerExpanded && canZoom,
+            enter = fadeIn(LumoraMotion.quickTween(reducedMotion, 130)) + expandVertically(),
+            exit = fadeOut(LumoraMotion.quickTween(reducedMotion, 120)) + shrinkVertically()
         ) {
-            val dialShape = RoundedCornerShape(topStart = 160.dp, topEnd = 160.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
-            Box(
+            val rulerShape = RoundedCornerShape(18.dp)
+            Column(
                 modifier = Modifier
-                    .width(292.dp)
-                    .height(98.dp)
-                    .clip(dialShape)
-                    .background(ObsidianBlack.copy(alpha = 0.78f))
-                    .border(0.65.dp, Color.White.copy(alpha = 0.16f), dialShape)
-                    .pointerInput(safeMin, safeMax, lensOptions, digitalZoomStops) {
-                        detectDragGestures { change, _ ->
-                            change.consume()
-                            val cx = size.width / 2f
-                            val cy = size.height * 1.32f
-                            val dx = change.position.x - cx
-                            val dy = cy - change.position.y
-                            val angleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                            val frac = ((148f - angleDeg) / 116f).coerceIn(0f, 1f)
-                            val targetRatio = fractionToRatio(frac)
-                            val snapped = lensOptions.firstOrNull { abs(targetRatio - it.zoomRatio) < 0.055f }?.zoomRatio
-                                ?: targetRatio
-                            if (abs(snapped - lastTickStop) >= maxOf(0.14f, snapped * 0.08f) ||
-                                lensOptions.any { abs(snapped - it.zoomRatio) < 0.01f && abs(lastTickStop - it.zoomRatio) >= 0.02f }
-                            ) {
-                                lastTickStop = snapped
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    .width(296.dp)
+                    .clip(rulerShape)
+                    .background(ObsidianBlack.copy(alpha = 0.80f))
+                    .border(0.65.dp, Color.White.copy(alpha = 0.16f), rulerShape)
+                    .padding(top = 8.dp, bottom = 10.dp)
+                    .pointerInput(safeMin, safeMax, lensOptions) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                isDraggingRuler = true
+                                dragOriginZoom = zoomRatio
+                                dragAccumPx = 0f
+                            },
+                            onDragEnd = {
+                                isDraggingRuler = false
+                                rulerExpanded = false
+                            },
+                            onDragCancel = {
+                                isDraggingRuler = false
+                                rulerExpanded = false
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                applyRulerDrag(dragAmount)
                             }
-                            onSelectZoom(snapped)
-                        }
-                    }
-                    .testTag("circular_zoom_dial"),
-                contentAlignment = Alignment.BottomCenter
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = size.width / 2f
-                    val cy = size.height * 1.38f
-                    val arcR = size.width * 0.45f
-                    val startAngleDeg = 212f
-                    val sweepDeg = 116f
-
-                    // Precision hairline base track
-                    drawArc(
-                        color = Color.White.copy(alpha = 0.14f),
-                        startAngle = startAngleDeg,
-                        sweepAngle = sweepDeg,
-                        useCenter = false,
-                        topLeft = Offset(cx - arcR, cy - arcR),
-                        size = Size(arcR * 2f, arcR * 2f),
-                        style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
-                    )
-
-                    // Active optical arc driven smoothly by observed CameraX ZoomState
-                    drawArc(
-                        color = PearlWhite.copy(alpha = 0.85f),
-                        startAngle = startAngleDeg,
-                        sweepAngle = sweepDeg * animatedFrac,
-                        useCenter = false,
-                        topLeft = Offset(cx - arcR, cy - arcR),
-                        size = Size(arcR * 2f, arcR * 2f),
-                        style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
-                    )
-
-                    // Fine calibrated radial ticks
-                    val tickCount = 28
-                    for (i in 0..tickCount) {
-                        val f = i / tickCount.toFloat()
-                        val rad = Math.toRadians((startAngleDeg + f * sweepDeg).toDouble())
-                        val isMajor = i % 7 == 0
-                        val rInner = arcR - if (isMajor) 10.dp.toPx() else 5.dp.toPx()
-                        val rOuter = arcR + 1.5.dp.toPx()
-                        drawLine(
-                            color = Color.White.copy(alpha = if (isMajor) 0.56f else 0.18f),
-                            start = Offset(cx + (rInner * cos(rad)).toFloat(), cy + (rInner * sin(rad)).toFloat()),
-                            end = Offset(cx + (rOuter * cos(rad)).toFloat(), cy + (rOuter * sin(rad)).toFloat()),
-                            strokeWidth = if (isMajor) 1.25.dp.toPx() else 0.8.dp.toPx(),
-                            cap = StrokeCap.Round
                         )
                     }
-
-                    // Physical lens detent markers
-                    lensOptions.forEach { lens ->
-                        val f = ratioToFraction(lens.zoomRatio)
-                        val rad = Math.toRadians((startAngleDeg + f * sweepDeg).toDouble())
-                        val pt = Offset(cx + (arcR * cos(rad)).toFloat(), cy + (arcR * sin(rad)).toFloat())
-                        drawCircle(color = PearlWhite, radius = 2.6.dp.toPx(), center = pt)
-                    }
-
-                    // Subtle titanium pointer needle at real current zoom ratio
-                    val activeRad = Math.toRadians((startAngleDeg + animatedFrac * sweepDeg).toDouble())
-                    val handlePt = Offset(cx + (arcR * cos(activeRad)).toFloat(), cy + (arcR * sin(activeRad)).toFloat())
-                    drawCircle(color = Color.White.copy(alpha = 0.22f), radius = 8.dp.toPx(), center = handlePt)
-                    drawCircle(color = PearlWhite, radius = 3.8.dp.toPx(), center = handlePt)
-                }
-
-                // Restrained precision numeric readout (tabular styling)
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(bottom = 10.dp)
+                    .testTag("precision_zoom_ruler"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Live tabular magnification readout + honest OPTICAL/DIGITAL micro-label
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = formatZoomLabel(zoomRatio),
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 0.4.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.3.sp,
                             fontFeatureSettings = "tnum"
                         ),
                         color = PearlWhite
@@ -797,28 +764,108 @@ fun CircularZoomControl(
                         text = if (zoomKind == ZoomKind.OPTICAL) "OPTICAL" else "DIGITAL",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 9.sp,
-                            letterSpacing = 1.4.sp
+                            letterSpacing = 1.2.sp
                         ),
                         color = TitaniumGrey
+                    )
+                }
+
+                // Scrolling hairline ruler ticks centered around a fixed titanium reticle
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                ) {
+                    val centerX = size.width / 2f
+                    val rulerHalfSpanPx = size.width * 0.44f
+                    val totalSpanPx = rulerHalfSpanPx * 2f
+                    val tickCount = 40
+
+                    for (i in 0..tickCount) {
+                        val f = i / tickCount.toFloat()
+                        val x = centerX + (f - animatedFrac) * totalSpanPx
+                        if (x < 6.dp.toPx() || x > size.width - 6.dp.toPx()) continue
+
+                        val edgeFade = (1f - (abs(x - centerX) / (size.width * 0.48f))).coerceIn(0f, 1f)
+                        val isMajor = i % 5 == 0
+                        val tickH = if (isMajor) 14.dp.toPx() else 7.dp.toPx()
+                        val yTop = (size.height - tickH) / 2f + 2.dp.toPx()
+                        drawLine(
+                            color = Color.White.copy(alpha = (if (isMajor) 0.68f else 0.28f) * edgeFade),
+                            start = Offset(x, yTop),
+                            end = Offset(x, yTop + tickH),
+                            strokeWidth = if (isMajor) 1.35.dp.toPx() else 0.85.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+
+                    // Physical optical lens dots along the ruler
+                    lensOptions.forEach { lens ->
+                        val f = ratioToFraction(lens.zoomRatio)
+                        val x = centerX + (f - animatedFrac) * totalSpanPx
+                        if (x in 10.dp.toPx()..(size.width - 10.dp.toPx())) {
+                            val edgeFade = (1f - (abs(x - centerX) / (size.width * 0.48f))).coerceIn(0f, 1f)
+                            drawCircle(
+                                color = PearlWhite.copy(alpha = 0.92f * edgeFade),
+                                radius = 2.4.dp.toPx(),
+                                center = Offset(x, size.height - 4.dp.toPx())
+                            )
+                        }
+                    }
+
+                    // Fixed center precision reticle needle
+                    drawLine(
+                        color = PearlWhite,
+                        start = Offset(centerX, 2.dp.toPx()),
+                        end = Offset(centerX, size.height - 2.dp.toPx()),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round
                     )
                 }
             }
         }
 
-        // Restrained floating optical lens bar (Obsidian frosted pill, 0.65dp hairline border)
+        // Compact floating circular magnification buttons (iPhone-style pill)
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(ObsidianBlack.copy(alpha = 0.64f))
+                .background(ObsidianBlack.copy(alpha = 0.58f))
                 .border(0.65.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
-                .padding(horizontal = 4.dp, vertical = 1.dp),
+                .padding(horizontal = 4.dp, vertical = 1.dp)
+                .pointerInput(safeMin, safeMax, lensOptions, canZoom) {
+                    if (!canZoom) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            rulerExpanded = true
+                            isDraggingRuler = true
+                            dragOriginZoom = zoomRatio
+                            dragAccumPx = 0f
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
+                        onDragEnd = {
+                            isDraggingRuler = false
+                            rulerExpanded = false
+                        },
+                        onDragCancel = {
+                            isDraggingRuler = false
+                            rulerExpanded = false
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            applyRulerDrag(dragAmount)
+                        }
+                    )
+                }
+                .testTag("zoom_lens_bar"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(0.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+            val onOpticalLens = lensOptions.any { abs(zoomRatio - it.zoomRatio) < 0.14f }
+
             lensOptions.forEach { lens ->
                 val selected = abs(zoomRatio - lens.zoomRatio) < 0.14f
                 val pillSize by animateDpAsState(
-                    targetValue = if (selected) 36.dp else 32.dp,
+                    targetValue = if (selected) 36.dp else 30.dp,
                     animationSpec = LumoraMotion.tactileSpring(reducedMotion),
                     label = "zoom_lens_pill_size"
                 )
@@ -826,17 +873,25 @@ fun CircularZoomControl(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .clickable(role = Role.Button) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            if (selected && canZoom) {
-                                dialExpanded = !dialExpanded
-                            } else {
-                                onSelectZoom(lens.zoomRatio)
-                            }
+                        .pointerInput(lens.zoomRatio, canZoom, selected) {
+                            detectTapGestures(
+                                onTap = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectZoom(lens.zoomRatio)
+                                    if (!selected) rulerExpanded = false
+                                },
+                                onLongPress = {
+                                    if (canZoom) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        dragOriginZoom = zoomRatio
+                                        dragAccumPx = 0f
+                                        rulerExpanded = !rulerExpanded
+                                    }
+                                }
+                            )
                         }
                         .semantics {
-                            contentDescription = "${lens.label} optical lens" +
-                                if (selected && canZoom) ", tap to toggle precision zoom dial" else ""
+                            contentDescription = "${lens.label} optical lens. Tap to switch, press and hold for zoom ruler."
                         }
                         .testTag("zoom_lens_${lens.id}"),
                     contentAlignment = Alignment.Center
@@ -845,7 +900,7 @@ fun CircularZoomControl(
                         modifier = Modifier
                             .size(pillSize)
                             .clip(CircleShape)
-                            .background(if (selected) PearlWhite else Color.Transparent)
+                            .background(if (selected) PearlWhite else Color.White.copy(alpha = 0.08f))
                             .border(
                                 width = if (selected) 0.5.dp else 0.dp,
                                 color = if (selected) Color.White else Color.Transparent,
@@ -857,23 +912,36 @@ fun CircularZoomControl(
                             text = if (selected) formatZoomLabel(zoomRatio) else lens.label,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                fontSize = if (selected) 11.sp else 10.5.sp,
+                                fontSize = if (selected) 11.sp else 10.sp,
                                 fontFeatureSettings = "tnum"
                             ),
-                            color = if (selected) ObsidianBlack else PearlWhite.copy(alpha = 0.88f)
+                            color = if (selected) ObsidianBlack else PearlWhite.copy(alpha = 0.90f)
                         )
                     }
                 }
             }
 
-            val onOpticalLens = lensOptions.any { abs(zoomRatio - it.zoomRatio) < 0.14f }
+            // Show current non-optical zoom readout cleanly when zoomed between/beyond physical lenses
             if (!onOpticalLens && canZoom) {
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .clickable(role = Role.Button) { dialExpanded = !dialExpanded }
-                        .semantics { contentDescription = "Current digital zoom ${formatZoomLabel(zoomRatio)}, tap to toggle dial" }
+                        .pointerInput(canZoom) {
+                            detectTapGestures(
+                                onTap = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    rulerExpanded = !rulerExpanded
+                                },
+                                onLongPress = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    rulerExpanded = true
+                                }
+                            )
+                        }
+                        .semantics {
+                            contentDescription = "Current digital zoom ${formatZoomLabel(zoomRatio)}. Tap or hold for zoom ruler."
+                        }
                         .testTag("zoom_active_digital"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -895,67 +963,6 @@ fun CircularZoomControl(
                             color = ObsidianBlack
                         )
                     }
-                }
-            }
-
-            // Minimal hairline divider + key digital stops (real hardware maxZoom)
-            if (digitalZoomStops.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 2.dp)
-                        .width(0.75.dp)
-                        .height(14.dp)
-                        .background(Color.White.copy(alpha = 0.16f))
-                )
-                val maxStop = digitalZoomStops.last()
-                val displayStops = if (digitalZoomStops.size <= 3) digitalZoomStops else listOf(digitalZoomStops.first(), maxStop)
-                displayStops.forEach { stop ->
-                    val selected = !onOpticalLens && abs(zoomRatio - stop) < maxOf(0.18f, stop * 0.08f)
-                    if (!selected) {
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectZoom(stop)
-                                    dialExpanded = true
-                                }
-                                .semantics { contentDescription = "Digital zoom ${stop.toInt()}x" }
-                                .testTag("zoom_dig_${stop.toInt()}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${stop.toInt()}x",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.5.sp,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = TitaniumGrey.copy(alpha = 0.85f),
-                                modifier = Modifier.padding(horizontal = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Clean icon button to toggle curved precision dial
-            if (canZoom) {
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button) { dialExpanded = !dialExpanded }
-                        .semantics { contentDescription = if (dialExpanded) "Collapse rotary zoom dial" else "Expand rotary zoom dial" }
-                        .testTag("zoom_dial_toggle"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (dialExpanded) Icons.Rounded.Close else Icons.Rounded.Tune,
-                        contentDescription = null,
-                        tint = if (dialExpanded) PearlWhite else TitaniumGrey,
-                        modifier = Modifier.size(15.dp)
-                    )
                 }
             }
         }

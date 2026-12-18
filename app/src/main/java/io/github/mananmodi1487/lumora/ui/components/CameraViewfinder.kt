@@ -226,6 +226,7 @@ fun CameraPreviewHost(
     onTapToFocus: (PreviewView, Float, Float) -> Unit,
     onExposureOffsetChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    applyLookEnabled: Boolean = true,
     overlayContent: @Composable BoxScope.() -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -234,9 +235,11 @@ fun CameraPreviewHost(
     var showReticle by remember { mutableStateOf(false) }
     var showEvIndicator by remember { mutableStateOf(false) }
 
-    LaunchedEffect(activeGradeParams, previewViewRef) {
+    LaunchedEffect(activeGradeParams, previewViewRef, applyLookEnabled) {
         val pv = previewViewRef ?: return@LaunchedEffect
-        onApplyLookEffect(pv, activeGradeParams)
+        if (applyLookEnabled) {
+            onApplyLookEffect(pv, activeGradeParams)
+        }
     }
 
     LaunchedEffect(showReticle, tapOffset) {

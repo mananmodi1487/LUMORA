@@ -141,7 +141,8 @@ fun PhotoCameraScreen(
             onApplyLookEffect = viewModel::applyPreviewLookEffect,
             onZoomBy = viewModel::zoomBy,
             onTapToFocus = viewModel::tapToFocus,
-            onExposureOffsetChange = viewModel::setQuickExposureOffset
+            onExposureOffsetChange = viewModel::setQuickExposureOffset,
+            applyLookEnabled = uiState.isSettingsLoaded
         ) {
             // Optional Live Histogram only when explicitly enabled in Settings
             if (settings.showHistogramInAuto) {
